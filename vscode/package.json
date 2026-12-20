@@ -1,0 +1,82 @@
+{
+  "name": "modelrelay",
+  "displayName": "ModelRelay",
+  "description": "在辅助侧栏或编辑器标签页使用本机工作台，分工处理任务、审阅结果并查看费用。",
+  "version": "0.1.0",
+  "publisher": "local-tools",
+  "engines": {
+    "vscode": "^1.106.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "extensionKind": [
+    "ui"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": true
+    },
+    "virtualWorkspaces": true
+  },
+  "activationEvents": [
+    "onView:modelRelay.workspace"
+  ],
+  "main": "./extension.cjs",
+  "contributes": {
+    "viewsContainers": {
+      "secondarySidebar": [
+        {
+          "id": "modelRelay",
+          "title": "协作台",
+          "icon": "desk.svg"
+        }
+      ]
+    },
+    "views": {
+      "modelRelay": [
+        {
+          "id": "modelRelay.workspace",
+          "name": "协作台",
+          "type": "webview",
+          "icon": "desk.svg"
+        }
+      ]
+    },
+    "menus": {
+      "view/title": [
+        {
+          "command": "modelRelay.open",
+          "when": "view == modelRelay.workspace",
+          "group": "navigation"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "modelRelay.sidebar",
+        "title": "在右侧栏打开协作台",
+        "category": "ModelRelay"
+      },
+      {
+        "command": "modelRelay.open",
+        "title": "在编辑器标签页打开工作台",
+        "category": "ModelRelay",
+        "icon": "$(open-preview)"
+      }
+    ],
+    "configuration": {
+      "title": "ModelRelay",
+      "properties": {
+        "modelRelay.port": {
+          "scope": "machine",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535,
+          "default": 41931,
+          "description": "本机 ModelRelay 端口。更改后重载 VS Code 窗口。"
+        }
+      }
+    }
+  }
+}

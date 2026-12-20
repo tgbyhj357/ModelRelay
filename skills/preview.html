@@ -1,0 +1,20 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Live2D · Live2D 分层预演</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;background:#101420;color:#eeeef6;font:15px/1.6 "Segoe UI","Microsoft YaHei",sans-serif;max-width:820px;padding:24px clamp(12px,3vw,40px)}
+h1{font-size:clamp(20px,3vw,30px);margin:0;font-weight:600;letter-spacing:1px}small{color:#eac67e;letter-spacing:3px;font-size:11px}header,.bar,footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+main{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;margin:18px 0}
+figure{margin:0;border:1px solid #383e4f;background:#202636;border-radius:12px;overflow:hidden}
+figcaption{padding:9px 14px;display:flex;justify-content:space-between;align-items:center;gap:3px;font-size:14px}b{color:#f5cf82;font-weight:600}
+canvas{display:block;width:100%;aspect-ratio:1/1;cursor:crosshair;background:radial-gradient(ellipse at 48% 42%,#edf0f7,#b1c6d6);touch-action:none}
+button,select{font:inherit;color:#e5e9f2;border:1px solid #495065;border-radius:6px;padding:6px 12px;background:#1a2131;cursor:pointer}
+button:hover,button[aria-pressed=true]{color:#ffda8a;border-color:#cfad7d}button:focus-visible,select:focus-visible{outline:2px solid #ffda8a}
+.bar{justify-content:flex-start;gap:8px}p,footer,figcaption span{color:#acb6cd;font-size:13px}p{margin:9px 0}footer{margin-top:20px;border-top:1px solid #343948;padding-top:12px}
+a{color:#f2ce86;text-decoration:none}a:hover{text-decoration:underline}details{margin-top:16px}summary{cursor:pointer}
+@media(max-width:620px){main{gap:5px}figcaption{flex-wrap:wrap;padding:6px;font-size:12px}figcaption span{font-size:11px}button,select{padding:5px 8px}body{padding:12px}}
+</style>
+<header><div><small>PORTRAIT　/　01</small><h1>Live2D　分层预演</h1></div><div class="bar"><button id="pause">暂停</button><button id="reset">静止原位</button><button id="mix">拆开图层</button></div></header>
+<main><figure><figcaption><b>九层动作预演</b><span>Kimi × 本机切片</span></figcaption><canvas width="840" height="840"></canvas></figure></main>
+<div class="bar"><button id="blink">眨眼</button><button id="say">说话</button><button id="nod">歪头</button><select id="layer" aria-label="查看图层"><option value="">全部图层</option></select><button id="back">切换背景</button></div>
+<p>拖动头像控制角度，松手回正。选中单个部件可检查边缘和残留像素。</p>
+<footer>网页动作预演 · 未绑定 Cubism　<a href="portrait.psd">九层 PSD</a></footer>
+<script>const assets=__ASSETS__;</script><script>__ENGINE__</script></html>

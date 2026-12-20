@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="desk-token" content="__DESK_TOKEN__">
+  <title>ModelRelay · 多模型协作台</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">跳到工作区</a>
+  <div class="shell">
+    <aside class="rail" aria-label="任务导航">
+      <header class="brand"><svg aria-hidden="true" width="26" height="26" viewBox="0 0 26 26"><path fill="currentColor" d="M1 7 13 1l12 6-12 6zM1 13l3-1.5 9 4.5 9-4.5 3 1.5-12 6zM1 19l3-1.5 9 4.5 9-4.5 3 1.5-12 6z"/></svg><strong>ModelRelay</strong></header>
+      <button id="new-task" class="new-task" type="button"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M13 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-8M18 3a2.1 2.1 0 0 1 3 3L11 16l-4 1 1-4Z"/></svg>新建任务</button>
+      <button id="open-billing" class="billing-nav" type="button"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 20h18M5 16v-6m7 6V4m7 12V8"/></svg>模型费用与用量</button>
+      <div class="history-head"><h2>任务记录</h2><span id="job-count" class="count">0</span></div>
+      <nav id="history" class="history" aria-label="任务记录"></nav>
+      <details class="clients" id="clients" open>
+        <summary><span>本机客户端</span><span id="available-count" class="count">…</span></summary>
+        <ul id="client-list"></ul>
+        <button id="refresh" type="button" class="text-btn">重新检测</button>
+      </details>
+    </aside>
+    <main id="main" class="main" tabindex="-1">
+      <div id="connection-error" class="alert" role="alert" hidden></div>
+
+      <div id="storage-error" class="alert" role="alert" hidden></div>
+      <div id="route-message" class="alert" role="status" hidden></div>
+      <details id="ranking" class="panel" hidden>
+        <summary>模型表现与自动选模 <span class="optional" id="rank-total"></span></summary>
+        <select id="rank-type" aria-label="任务类型"></select>
+        <p class="hint" id="rank-tip"></p>
+        <div id="rank-list"></div>
+        <div class="sample-setting">
+          <label><input id="auto-sample" type="checkbox"> 样本不足时自动勾选同题对照</label>
+          <p class="hint">额外按量计费。仅限无参考材料、最多 1200 字符的短任务，Kimi 与 MiniMax 各做一次，GPT 分别验收。全台每 24 小时最多自动勾选并提交一次，提交前可取消。同类双方各满 3 次评定后停止。</p>
+        </div>
+        <details class="rank-help"><summary>这些成绩怎么算？</summary>
+          <p>按任务类型和默认型号分别看最近 30 次。质量 45%，一次通过 20%，费用 25%，用时和稳定性各 5%。质量至少 80 分、稳定性至少 70% 才能优选。原主办和候选各满 3 次评定，领先至少 3 分或原主办未达标才换人。点名、手选和本机操作优先。</p>
+          <p>用户评价优先。直接采用 100 分，需修改 60 分，未采用 0 分。完整验收通过 100 分，明确不合格 0 分，返修后通过不算一次通过。有效对照中双方都评首稿。连通测试、模拟示例、取消不计，续跑合并。调用失败只影响稳定性，未验收的结果可自行评价。</p>
+          <p>只统计主办及其返修，费用按人民币估算，区间取上限。可比型号有缺失时，整组略去该指标并重算权重。费用和用时按最小值与各自均值的比值计分。顾问、初读等费用见账单。数据保存在本机。</p>
+        </details>
+      </details>
+      <section id="compose">
+        <header class="page-head"><div class="eyebrow"><span class="page-dot"></span> 本地工作区</div><h1>新建任务</h1><p>根据任务和附件推荐分工，提交前可调整。</p></header>
+        <div class="hint" id="welcome" hidden><span id="welcome-text"></span> <button class="text-btn" type="button" id="sample">试用本机去重</button></div>
+        <form id="task-form"  class="panel">
+          <div class="section-body">
+            <label for="prompt" class="field-title">任务说明</label>
+            <div class="voice-feedback" hidden id="voice-feedback">
+              <span role="status" id="voice-status"></span>
+              <button type="button" class="text-btn" id="voice-cancel" hidden>取消</button>
+              <button type="button" class="text-btn" id="voice-undo" hidden>撤销转写</button>
+            </div>
+            <div id="composer">
+              <div id="attachments" hidden></div>
+              <textarea id="prompt" name="prompt" rows="4" maxlength="12000" required placeholder="描述任务，或把图片、PDF、文档拖到这里…"></textarea>
+              <div class="compose-tools">
+                <div class="add-wrap">
+                  <button type="button" id="file-button" aria-label="添加附件" aria-expanded="false" aria-controls="add-menu" title="添加附件">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>
+                  </button>
+                  <div id="add-menu" hidden>
+                    <button type="button" data-accept=".png,.jpg,.jpeg,.webp"><span>图片</span><small>可多选 · 最多 8 张</small></button>
+                    <button type="button" data-accept=".pdf,.docx"><span>文档</span><small>PDF · DOCX</small></button>
+                    <button type="button" data-accept=".txt,.md,.markdown,.csv,.tsv,.json,.jsonl,.yaml,.yml,.log"><span>文本与数据</span><small>TXT · MD · CSV 等</small></button>
+                    <button type="button" id="paste-reference">粘贴参考文本</button>
+                  </div>
+                  <input id="file-input" type="file" multiple hidden aria-label="选择文件">
+                </div>
+                <button type="button" class="text-btn" id="reference-toggle" aria-expanded="false" aria-controls="reference-editor" hidden>参考文本</button>
+              <button type="button" class="secondary" id="voice" aria-keyshortcuts="F2" disabled title="按住 F2 说话，松开转写。也可以单击开始，再单击结束。仅在本机转写，最长 2 分钟。">
+                <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+                  <rect x="7" y="1.5" width="6" height="11" rx="3"/><path d="M4 9a6 6 0 0 0 12 0M10 15v3M7 18h6"/>
+                </svg><span id="voice-label">语音输入</span><kbd>F2</kbd>
+              </button>
+              </div>
+            </div>
+            <p id="file-notice" class="hint" role="status" hidden></p>
+            <p id="file-error" class="form-error" role="alert" hidden></p>
+            <div id="reference-editor" hidden>
+              <div class="field-head"><label for="material">参考文本</label><button id="close-reference" type="button" class="text-btn">收起</button></div>
+              <textarea id="material" name="material" rows="3" maxlength="100000" placeholder="粘贴允许本次所选模型处理的材料…"></textarea>
+              <div class="field-meta"><span>与附件正文合计最多 10 万字符</span><span id="material-count">0 字符</span></div>
+            </div>
+            <div id="media-options" hidden>
+              <div id="multi-review" hidden>
+                <label><input id="board-review" type="checkbox">展板联审</label>
+                <p class="hint" id="board-hint"></p>
+              </div>
+              <label for="picture-mode">图片处理方式</label>
+              <select id="picture-mode">
+                <option value="auto">根据任务自动选择</option>
+                <option value="vision" id="auto-picture">图片问答 · 自动选模</option>
+                <option value="kimi-api">图片问答 · Kimi K3.1 Pro</option>
+                <option value="minimax">图片问答 · MiniMax M4</option>
+                <option value="live2d">Live2D 分层 · Kimi + GPT</option>
+              </select>
+              <p class="hint" id="image-route"></p>
+            </div>
+            <div id="pdf-options" hidden>
+              <label for="pdf-mode">PDF 处理方式</label>
+              <select id="pdf-mode"><option value="auto">根据任务自动选择</option><option value="local">本机检查页数与图幅</option><option value="text">提取正文处理</option></select>
+            </div>
+            <p id="pdf-input-hint" class="hint" hidden>可以点「＋」添加 PDF，或在参考文本中每行粘贴一个本机 PDF 完整路径。路径只供本机工具使用。</p>
+          </div>
+          <div class="section-body routing">
+            <div class="routing-head"><h2>执行方式</h2><label class="smart-switch"><input id="smart-plan" type="checkbox" aria-controls="planner" checked>低成本分工</label></div>
+            <div class="planner" id="planner">
+              <p class="hint" id="plan-scope">付费细分会把任务说明和最多 2,400 字符的材料发给 DeepSeek。</p>
+              <div class="plan-actions"><button id="preview-plan" class="secondary" type="button">本地快速预览</button><button id="model-plan" class="text-btn" type="button" aria-describedby="plan-scope">DeepSeek 付费细分</button><button id="cancel-plan" class="cancel" type="button" hidden>取消这次规划</button></div>
+              <p id="plan-message" class="hint" role="status" hidden></p>
+              <div id="plan-editor" hidden>
+                <p id="plan-reason" class="hint" hidden></p>
+                <fieldset id="model-steps">
+                  <div id="plan-steps"></div>
+                  <div class="plan-footer"><p id="step-count" class="hint"></p><button id="add-step" class="text-btn" type="button">＋ 添加子任务</button></div>
+                </fieldset>
+                <button id="choose-local" type="button" class="text-btn" hidden></button>
+                <button id="choose-model" type="button" class="text-btn" hidden>改由模型处理</button>
+              </div>
+            </div>
+            <fieldset id="model-routing" hidden disabled>
+            <div class="roles role-selectors">
+              <div id="reader-field" hidden><label for="reader">初读 <span class="optional">可选</span></label><select id="reader" name="reader" disabled></select></div>
+              <div><label for="lead">主办</label><select id="lead" name="lead" required></select></div>
+              <div><label for="reviewer">复审顾问 <span class="optional">可选</span></label><select id="reviewer" name="reviewer"></select></div>
+              <div><label for="reviewer2">第二顾问 <span class="optional">可选</span></label><select id="reviewer2" name="reviewer2" disabled></select></div>
+            </div>
+            <p class="hint learn-note" id="learn-note" hidden></p>
+            <div id="trial-option" hidden><label><input id="trial" type="checkbox"> <span id="trial-title"></span></label><p class="hint">本次额外发送同一任务与参考全文，增加 1 次打样和 1 次 GPT 匿名验收，可能计费。只比较首稿，保留主办交付。</p></div>
+            <div class="method-choice"><label><input id="quality" type="checkbox"> 先规划，按标准逐项验收</label>
+            <p id="method-preview" class="hint"></p>
+            <p class="hint" id="method-scope" hidden>GPT 先看任务和材料规模。验收时看成稿全文（最多 3 万字符）、证据摘录和本机检查。只修问题处，最多返修、复验各一次。</p></div>
+            <p id="material-scope" class="hint" hidden>初读、子任务和主办会收到参考全文。顾问只看任务和草稿节选、证据与问题。</p>
+            <p id="review-scope" class="hint" hidden>两位顾问将并行复审，各审一次。</p>
+            <div class="lead-mode"><label><input id="native-lead" type="checkbox" aria-describedby="mode-hint"> 主办使用原厂工具</label><p class="hint" id="mode-hint"></p></div>
+            <details class="model-settings" id="model-settings">
+              <summary>指定模型 <span class="optional">可选</span></summary>
+              <p class="hint">可为本次任务指定模型。Codex 按实际使用的客户端目录选择模型与推理档。Kimi 的两个入口分别沿用各自的模型配置。</p>
+              <div class="roles">
+                <div><label for="model-minimax">MiniMax Code</label><input id="model-minimax" type="text" list="suggest-minimax" placeholder="默认 MiniMax-M4" autocomplete="off" spellcheck="false"><datalist id="suggest-minimax"></datalist></div>
+                <div><label for="model-codex">Codex CLI</label><input id="model-codex" type="text" list="suggest-codex" placeholder="默认使用本机 Codex 配置" autocomplete="off" spellcheck="false"><datalist id="suggest-codex"></datalist></div>
+                <div><label for="model-claude">Claude Code</label><input id="model-claude" type="text" list="suggest-claude" placeholder="沿用客户端默认" autocomplete="off" spellcheck="false"><datalist id="suggest-claude"></datalist></div>
+              </div>
+            </details>
+            </fieldset>
+          </div>
+          <div class="form-footer"><p id="execution-summary">输入任务后会自动生成免费预览。</p><button id="submit" class="primary" type="submit" disabled><span id="submit-label">提交任务</span> <span aria-hidden="true">↗</span></button></div>
+          <p id="form-error" class="form-error" role="alert" hidden></p>
+        </form>
+      </section>
+      <section id="billing" hidden aria-labelledby="billing-title">
+        <header class="page-head"><div class="eyebrow"><span class="page-dot"></span> 本机任务记录</div><h1 id="billing-title">模型费用与用量</h1><p id="billing-period"></p></header>
+        <div class="panel billing-card"><div class="card-title"><h2>按模型查看</h2></div><div id="billing-groups"></div></div>
+        <p id="billing-scope" class="hint"></p>
+        <p id="billing-local" hidden></p>
+        <p class="hint">这里只统计通过工作台提交的任务。独立 CLI 和其他应用的调用请在厂商账单查看。目录价用于估算，现金扣款和代金券抵扣以账单为准。</p>
+        <details id="billing-settings" class="panel currency-settings" hidden>
+          <summary>DeepSeek 账单币种</summary>
+          <div><label for="deepseek-currency">账单使用的币种</label><select id="deepseek-currency">
+            <option value="">自动（未报告时仅显示用量）</option>
+            <option value="CNY">人民币账单 CNY</option><option value="USD">美元账单 USD</option>
+          </select><p class="hint">DeepSeek 各币种共用 API 域名。选择后只对之后采集的调用生效，历史估算仍按原始记录显示。</p>
+          <p id="currency-state" class="hint" role="status" hidden></p><button id="currency-retry" type="button" class="text-btn" hidden>重新保存</button></div>
+        </details>
+      </section>
+      <section id="detail" hidden aria-labelledby="job-title">
+        <header class="page-head"><div class="eyebrow"><span class="page-dot"></span> 任务记录</div><h1 id="job-title">任务详情</h1><div class="job-meta"><span id="status"></span><span id="time"></span><span id="job-mode" hidden></span><button id="cancel" class="cancel" type="button" hidden>取消任务</button></div></header>
+        <div id="job-error" class="alert" hidden></div>
+        <p id="continuation" class="hint" hidden></p>
+        <details id="resume-panel" class="request" hidden>
+          <summary>从中断处继续</summary>
+          <p id="resume-scope" class="hint"></p>
+          <div id="resume-source" hidden>
+            <div class="field-head"><label for="resume-material">重新提供原参考文本</label><button type="button" class="text-btn" id="resume-import">从文件导入</button></div>
+            <input id="resume-file" type="file" multiple hidden>
+            <textarea id="resume-material" maxlength="100000" placeholder="按原顺序粘贴或导入。只在本机核对，一致后才能继续。"></textarea>
+          </div>
+          <p id="resume-error" class="alert" role="alert" hidden></p>
+          <button type="button" id="resume" class="primary">确认续跑</button>
+        </details>
+        <section id="job-cost" class="panel job-cost" hidden aria-labelledby="job-cost-title"><h2 id="job-cost-title">本次费用</h2><div id="job-cost-values" class="job-cost-values" hidden></div><p id="job-cost-notes" class="hint" hidden></p></section>
+        <article class="panel" id="method-report" hidden></article>
+        <article class="panel" id="portrait-result" hidden></article>
+        <article class="panel result" id="result-panel" hidden><div class="card-title"><h2 id="result-title">最终结果</h2><button id="copy-result" type="button" class="text-btn">复制结果</button></div><pre id="result"></pre></article>
+        <article class="panel" id="feedback" hidden></article>
+        <article class="panel stages"><div class="card-title"><h2>执行过程</h2></div><div id="stage-list"></div></article>
+        <details class="panel request"><summary>原始任务说明</summary><pre id="original-prompt"></pre></details>
+      </section>
+    </main>
+  </div>
+  <div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>

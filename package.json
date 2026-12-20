@@ -1,0 +1,21 @@
+{
+  "name": "modelrelay",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "start": "node server.mjs --open",
+    "serve": "node server.mjs",
+    "test": "node --test",
+    "doctor": "node scripts/doctor.mjs",
+    "demo": "node server.mjs --offline --open"
+  },
+  "dependencies": {
+    "@napi-rs/canvas": "1.2.1",
+    "ag-psd": "34.2.6",
+    "pngjs": "7.0.0"
+  }
+}
