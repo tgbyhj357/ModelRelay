@@ -2,7 +2,48 @@
 
 在一个本机页面或 VS Code 侧栏中分配任务、比较模型表现、复核结果和查看用量。可以只安装一个客户端，也可以按任务选用 Kimi、MiniMax、DeepSeek、Step、Gemini、Codex 和 Claude Code。
 
-**[English quick start](#english-quick-start) · [模型接入](#模型接入) · [平台支持](#平台支持) · [隐私与费用](#隐私与费用)**
+**[English quick start](#english-quick-start) · [首次安装](#先试一个零调用任务) · [Codex MCP](#从-codex-调用工作台) · [模型接入](#模型接入) · [平台支持](#平台支持) · [隐私与费用](#隐私与费用)**
+
+## 让模型执行本机工具
+
+网页或 VS Code 侧栏新建任务时，勾选「本机工具」，选一种模式，可指定主办、必含文字或期望数量。自动分工会参考可用客户端和同类任务成绩。Codex 也可以在 MCP 的 `plan` 中传 `toolMode`。工具默认关闭，禁止外发的任务不能启用。
+
+| 模式 | 输入与实际操作 | 交付与检查 |
+| --- | --- | --- |
+| `files` | 生成文本或根据粘贴的原文写入、精确替换，每版最多 24,000 字符 | 一份 TXT、Markdown 或 JSON，回读内容，检查格式及可选必含文字 |
+| `python` | 通过固定 Python 程序对含表头的 CSV/TSV 做筛选、去重、分组、精确数值汇总和排序。最多 10,000 行、64 列、100,000 字符 | `result.csv`，自动回读，核对输出行数。需安装 Python 3.9 或以上 |
+| `blender` | 用位置、尺寸、颜色等参数组合最多 40 个方块、球或圆柱，Z 轴朝上。需要本机 Blender，已在 4.5 测试 | `scene.blend`、`scene.json` 和渲染图，检查数量、尺寸和整体离地高度。视觉主办可看预览，其他模型接收实测数据 |
+| `github` | 参考材料只填一条公开文件链接，如 `https://github.com/owner/repo/blob/main/README.md`。只支持普通英文路径和无斜线分支。需要 Git | 对指定公开原文生成修改版与 `change.patch`，在本机运行 `git apply --check`。无登录、提交或推送 |
+
+在 Codex 试着说「让工作台用 Blender 建一个双层边几，两层圆盘和四条腿共 6 个物体，检查离地和穿地，必要时返修，你看图并复核场景参数。」也可说「让工作台用 Python 对下面的订单表按部门统计已完成金额，生成 CSV，你按原始数据独立复算。」
+
+工具主办最多 4 轮模型请求，包含最终自检。另有分工时最多 3 个前置阶段。模型请求按原入口计费。每次实际操作都在单独的版本目录执行，失败会把原因交还主办。未执行、检查未通过、缺少最终自检或超出轮次时，不能作为完成稿提交验收。模型只能请求该模式规定的操作，无法通过本接口执行任意脚本、指定任意本机路径或覆盖原项目。Blender 可由环境变量 `MODELRELAY_BLENDER` 或工作台数据目录内的 `blender-path.txt` 指定程序绝对路径，修改后重启服务。
+
+在 Codex 发起时，当前对话用 `artifact` 阅读标有 `reviewRequired` 的文件，查验实际内容，再用 `review` 写回意见。网页发起的任务完成后，点击「复制验收指令」并粘贴到 Codex。该指令授权读取这项任务的原文和交付物，请勿转交他人。工作台只在内存中保留网页验收的原始输入，重启后必要时重新提供依据。任务说明、模型输出及生成文件可能含材料片段，GitHub 模式保存公开原文。版本目录保存在工作台数据目录下的 `tool-results`，归档不会自动删除产物。工具模式分别统计成绩，用户反馈优先于 Codex 复核，合成测试不用于排名。
+
+## 从 Codex 调用工作台
+
+准备 Node.js 22.12 或更高版本、npm 和已登录的 Codex。在下载并解压的项目根目录安装工作台及 MCP 依赖，然后注册服务。已经安装工作台依赖时可跳过第一行。只用网页或侧栏时无需安装 MCP。
+
+```sh
+npm ci --ignore-scripts
+npm ci --prefix mcp --ignore-scripts
+codex mcp add modelrelay -- node "/absolute/path/to/mcp/index.mjs"
+codex mcp get modelrelay
+```
+
+注册前，把命令中的路径换成此目录下 `mcp/index.mjs` 的绝对路径。Windows PowerShell 可以直接使用 `codex.exe mcp add modelrelay -- (Get-Command node.exe).Source (Resolve-Path .\mcp\index.mjs).Path`。首次注册后，新开 Codex 会话。要取消注册可执行 `codex mcp remove modelrelay`。
+
+试着说「用工作台分工，从这段材料提取事实、比较矛盾，再起草一份备忘录。你核对数字和依据，把复核意见写回工作台。」只用本机脚本时可以说「用工作台仅在本机按行去重，保留原顺序，你复核」。
+
+- `plan` 在本机按现有规则、可用客户端和历史表现预览分工。请核对参与者和最多执行阶段数。简单任务可只有一个执行者。设置 `localOnly: true` 仅允许逐行去重和展板文字预检。
+- `run` 凭 10 分钟内的预览提交。调用模型会使用对应账号额度或 API 费用。同一凭据多次提交只执行一次。预览保存在内存中，服务重启后失效。
+- `result` 用原凭据等待并取回结果及各阶段用量，按 `nextOffset` 继续读取。凭据只能访问相应任务，在工作台滚动保留的最近 30 个终态任务归档后失效。`cancel` 可请求停止，已消耗的额度不退。
+- 当前 Codex 对话负责按原始要求检查，在读完整稿后调用 `review` 写回通过、需要修改或待确认以及具体依据。意见与原稿分别保存，不代替用户评分。关闭对话后工作台可继续运行，但不会另外启动 GPT 自动审核。
+
+只交给工具已获准处理的必要纯文本。任务上限 12,000 字符，参考材料上限 100,000 字符。模型执行时，选定的模型服务可能收到全部参考材料。不要传私密数据、凭据、文件路径或完整会话。工作台会在本机保存任务说明、阶段结果和审核记录。MCP 不提供读取全部历史、读写任意文件或执行命令的工具。原始图片及 PDF 的导入仍从网页或侧栏进入。
+
+MCP 通过标准输入输出与 Codex 通信，按需连接或启动本机工作台。自定义端口时令 `MODELRELAY_MCP_PORT` 与工作台端口一致。如果已自行管理服务，设 `MODELRELAY_MCP_NO_START=1` 可关掉自动启动。请勿同时使用多个实例写入同一个历史目录。
 
 ## 先试一个零调用任务
 
@@ -92,10 +133,12 @@ npm start
 
 ## 开发与验证
 
-`npm test` 使用合成数据和模拟客户端，不需要 API 密钥。持续集成在 Windows、Linux 和 macOS 上运行测试及侧栏打包。真实服务、麦克风和各厂商登录流程需要单独验证。
+安装两套依赖后，运行 `npm test` 和 `npm test --prefix mcp`。测试使用合成数据和模拟客户端，无需登录或 API 密钥。持续集成在 Windows、Linux 和 macOS 上运行测试及侧栏打包。真实服务、麦克风和各厂商登录流程需要单独验证。
 
 | 文件 | 职责 |
 | --- | --- |
+| `mcp/`、`mcp-queue.mjs` | 可选的 MCP 服务、任务凭据、交付物查验与复核 |
+| `relay-tools.mjs`、`relay-data.*`、`relay-blender.*` | 工具执行、检查和版本保存 |
 | `server.mjs`、`public/` | 本机服务、网页和任务历史 |
 | `routing.mjs`、`workflow.mjs`、`delivery.mjs` | 分流、执行、审核和返修 |
 | `learning.mjs`、`billing.mjs`、`usage-adapters.mjs` | 表现排名、计价和用量采集 |
@@ -112,3 +155,5 @@ ModelRelay is a local, Chinese-language workbench for assigning tasks to model C
 2. Run `npm run demo` and open [offline mode](http://127.0.0.1:41932/). Click **试用本机去重**, then **执行本机步骤** to deduplicate sample lines without any model calls.
 3. For real tasks, configure a supported CLI, run `npm run doctor` and start `npm run serve`. Open [the desk](http://127.0.0.1:41931/). Keep it on loopback.
 4. Prompts, attachments and prior outputs may be shared with selected providers. Local history can contain plaintext. Never commit account files, keys or task data. Check provider invoices for actual charges.
+5. Optionally install the MCP bridge with `npm ci --prefix mcp --ignore-scripts`. Register it with `codex mcp add modelrelay -- node "/absolute/path/to/mcp/index.mjs"`, using your own absolute path. Start a new Codex conversation to use the tools.
+6. Enable **本机工具** for a text file, a Python CSV/TSV calculation, a Blender scene, or a local patch for a public GitHub file. The lead can run up to four turns including its final check. Model usage can incur charges. Codex reviews the resulting artifacts in the requesting conversation. For tasks started in the web UI, use **复制验收指令** to hand off a completed task. Keep task IDs, inputs and outputs private.

@@ -229,6 +229,7 @@ function renderProviders() {
   providersStamp = stamp;
   const available = providers.filter(provider => provider.available);
   const defaults = defaultRoles();
+  renderToolProviders();
   for (const id of modelProviders) {
     const suggested = providers.find(provider => provider.id === id)?.suggestedModel;
     byId('suggest-' + id).replaceChildren(...(suggested ? [new Option(suggested, suggested)] : []));
@@ -382,6 +383,7 @@ function updateSubmit() {
 
 function taskTitle(job) {
   const prompt = (job.prompt || '任务详情').trim();
+  if (job.kind === 'tools') return (toolModes[job.toolMode]?.title||'本机工具')+' · '+prompt;
   if (job.kind === 'local') return '本机 · ' + (job.stages?.find(s => s.provider === 'local')?.title || prompt);
   return job.kind === 'planning' ? '规划 · ' + prompt : prompt;
 }
@@ -480,7 +482,7 @@ function renderBilling(billing) {
     ? 'Gemini Neon 与 Carbon 共享订阅额度 · ' + remaining.join(' · ') + '。点击客户端列表的「重新检测」更新。'
     : '');
   byId('billing-period').textContent = billing?.periodLabel || '';
-  showMessage('billing-local', billing?.localCompleted > 0 ? '本机工具已完成 ' + billing.localCompleted + ' 项任务，模型 API 费用为 0。' : '');
+  showMessage('billing-local', billing?.localCompleted > 0 ? '本机脚本单独完成 ' + billing.localCompleted + ' 项任务，模型 API 费用为 0。' : '');
   byId('billing-scope').textContent = typeof billing?.scope === 'string' ? billing.scope : '统计范围为本工作台记录的任务。';
   const list = byId('billing-groups');
   const expanded = new Set([...list.querySelectorAll('details[open]')].map(entry => entry.dataset.key));
@@ -633,7 +635,7 @@ function renderContinuation(job) {
   }
   link.hidden=!link.childElementCount;
   const retryReview=job?.delivery?.status==='待确认'&&!job.reviewOnly&&job.delivery.rounds.at(-1)?.items?.some(i=>i.verdict==='UNCERTAIN')&&!job.stages.some(s=>s.role==='revision');
-  panel.hidden = !job || !['failed','cancelled'].includes(job.status) || typeof job.materialTag!=='string' || !!job.resumedBy || (job.delivery?.status==='待确认'&&!retryReview)||(job.protocol===2&&job.stages.some(s=>s.role==='revision'&&s.status==='completed'));
+  panel.hidden = !job || job.kind==='tools' || !['failed','cancelled'].includes(job.status) || typeof job.materialTag!=='string' || !!job.resumedBy || (job.delivery?.status==='待确认'&&!retryReview)||(job.protocol===2&&job.stages.some(s=>s.role==='revision'&&s.status==='completed'));
   if (panel.hidden) return;
   byId('resume-source').hidden=!job.materialTag;
   if(retryReview){byId('resume-scope').textContent='保留原稿、规划与执行记录，使用相同材料，仅请 GPT 针对待确认项复审一次。不会重新调用主办。';return}
@@ -643,6 +645,94 @@ function renderContinuation(job) {
   byId('resume-scope').textContent=(reuse.length ? '复用 '+reuse.length+' 个已完成阶段。' : '')+
     '继续执行 '+next.map(describe).join('、')+'。沿用原分工和工具权限，按原规则处理返修。新调用可能计费。';
 }
+
+async function renderToolPreview(job){
+  const area=byId('tool-preview');
+  area.replaceChildren();
+  if(job?.toolMode!=='blender'||!job.toolFiles?.some(f=>f.name==='preview.png'))return;
+  const image=make('img');
+  image.alt='本轮 Blender 建模预览';
+  area.append(image);
+  try{
+    const response=await fetch('/api/tools/'+encodeURIComponent(job.id)+'/preview',{
+      headers:{'X-Desk-Token':token},cache:'no-store',redirect:'error'
+    });
+    if(!response.ok||response.headers.get('content-type')?.split(';')[0]!=='image/png')throw Error();
+    const blob=await response.blob();
+    if(!area.contains(image))return;
+    const url=URL.createObjectURL(blob);
+    image.onload=image.onerror=()=>URL.revokeObjectURL(url);
+    image.src=url;
+  }catch{
+    if(area.contains(image))area.replaceChildren(make('p','hint','预览图暂时不可用，可打开任务文件夹查看。'));
+  }
+}
+
+function renderToolReport(job){
+  const tools=job.kind==='tools';
+  byId('tool-report').hidden=!tools;
+  renderToolPreview(tools?job:null);
+  if(!tools)return;
+  byId('tool-heading').textContent='本机工具 · '+(toolModes[job.toolMode]?.title||'执行记录');
+  const files=job.toolFiles||[];
+  const check=byId('tool-check');
+  check.dataset.state=job.toolCheck?.ok?'ok':job.toolCheck?'issue':'';
+  check.textContent=job.toolCheck?
+    [job.toolCheck.ok?'本机检查通过':'本机检查未通过',job.toolCheck.summary].filter(Boolean).join(' · '):
+    ['queued','running'].includes(job.status)?'等待本机检查':'未完成本机检查';
+  const requirement=job.checks?.contains?'必含文字「'+job.checks.contains+'」':
+    Number.isInteger(job.checks?.count)?(job.toolMode==='python'?'期望输出行数 ':'期望物体数 ')+job.checks.count:'';
+  showMessage('tool-requirement',requirement);
+  byId('tool-folder').hidden=files.length===0;
+  byId('tool-files').replaceChildren(...files.map(file=>{
+    const row=make('li','',file.name);
+    if(Number.isFinite(file.bytes))row.append(make('span','',file.bytes.toLocaleString('zh-CN')+' 字节'));
+    return row;
+  }));
+  const captions={write:'写入文件',replace:'替换文字',python:'Python 核算',blender:'Blender 渲染',finish:'执行者自检',invalid:'工具请求'};
+  byId('tool-log').replaceChildren(...(job.toolLog||[]).map(entry=>{
+    const row=make('li');
+    const label=make('strong','',['第 '+entry.round+' 轮',captions[entry.tool]||entry.tool,entry.ok?'完成':'未通过'].join(' · '));
+    label.dataset.state=entry.ok?'ok':'issue';
+    row.append(label);
+    if(entry.summary)row.append(make('p','',entry.summary));
+    return row;
+  }));
+}
+
+function renderRelayReview(job){
+  const tools=job.kind==='tools',done=job.status==='completed';
+  const review=job.codexReview;
+  const checked=!tools||job.toolCheck?.ok===true;
+  byId('relay-review').hidden=!tools&&!job.relayDigest;
+  const copy=tools&&!job.relayDigest&&done;
+  byId('tool-copy').hidden=!copy;
+  byId('tool-command').hidden=true;
+  const verdict={pass:'已通过',revise:'需要修改',uncertain:'待确认'}[review?.verdict];
+  const state=!done?'尚未复核':!checked?'本机检查未通过':verdict||'待复核';
+  byId('relay-verdict').textContent='Codex 复核 · '+state;
+  byId('relay-notes').textContent=(!checked&&review?.verdict==='pass'?'':review?.notes)||
+    (job.relayDigest?'由发起任务的 Codex 对话核查结果。':copy?'复制验收指令并粘贴到已连接工作台的 Codex 对话中。它将可查看本次输入与产物。原始输入在服务重启后不再提供。':'完成后可将验收指令交给 Codex。');
+}
+byId('tool-folder').addEventListener('click',async()=>{
+  const id=selectedId;
+  if(!id)return;
+  try{await api('/api/tools/'+encodeURIComponent(id)+'/open',{})}
+  catch(error){toast(error.message)}
+});
+byId('tool-copy').addEventListener('click',async()=>{
+  const id=selectedId;
+  if(!id)return;
+  const text='请用 modelrelay 的 inspect 工具验收任务 '+id+'，读取标注需要验收的原文和产物，独立检查并回写复核意见。';
+  try{await navigator.clipboard.writeText(text);toast('已复制，请粘贴到 Codex 对话。')}
+  catch{
+    if(id!==selectedId)return;
+    showMessage('tool-command',text);
+    const range=document.createRange(),selection=getSelection();
+    range.selectNodeContents(byId('tool-command'));selection.removeAllRanges();selection.addRange(range);
+    toast('已选中验收指令，请手动复制。');
+  }
+});
 
 function renderDetail() {
   const job = jobs.find(item => item.id === selectedId);
@@ -671,6 +761,10 @@ function renderDetail() {
   renderPortrait(job);
   renderMethod(job);
   renderFeedback(job);
+  renderToolReport(job);
+  renderRelayReview(job);
+  if(job.kind==='tools')mode='本机工具 · '+providerName(lead||job.lead);
+  if(job.relayDigest)mode=['Codex 委派',mode].filter(Boolean).join(' · ');
   showMessage('job-mode', mode);
   byId('cancel').hidden = !['running', 'queued'].includes(job.status);
   byId('cancel').disabled = cancelling;
@@ -679,6 +773,8 @@ function renderDetail() {
   byId('original-prompt').textContent = job.prompt;
   byId('result').textContent = job.result || '';
   byId('result-title').textContent = job.kind === 'local' ? '本机步骤结果' : job.status !== 'completed' ? '主办草稿 · 流程未完成' : '最终结果';
+  if((job.relayDigest||job.kind==='tools')&&job.status==='completed')byId('result-title').textContent=
+    job.kind==='tools'&&!job.toolCheck?.ok?'草稿 · 本机检查未通过':'工作台交付稿';
   byId('result-panel').hidden = !job.result;
   const stages = job.stages || [];
   renderJobCost(stages);
@@ -721,6 +817,7 @@ async function loadState() {
     byId('voice').hidden=!windowsDesktop;
     if (!Array.isArray(data.providers) || !Array.isArray(data.jobs)) throw new Error('状态数据格式异常。');
     providers = data.providers;
+    toolStatus = data.toolStatus || null;
     byId('welcome').hidden=!data.offline && providers.some(p=>p.available);
     byId('welcome-text').textContent=data.offline?'离线模式 · 本机执行，未连接模型。':'还没有可用客户端。可先试用本机工具，安装客户端后再重新检测。';
     jobs = data.jobs;
@@ -843,8 +940,96 @@ function imageAssignments(prompt) {
   }
   return {excluded,requested};
 }
+const toolModes={
+  files:{title:'文本文件',hint:'生成或改写一份 TXT、Markdown 或 JSON 文件。参考材料可留空，最多 24,000 字符。'},
+  python:{title:'Python 数据核算',dep:'python',hint:'粘贴带表头的 CSV 或 TSV，或添加一份表格文本附件。最多 10,000 数据行、64 列、10 万字符。'},
+  blender:{title:'Blender 建模',dep:'blender',hint:'可组合最多 40 个方块、圆柱和球体，生成场景和预览图。参考材料可留空，最多 24,000 字符。'},
+  github:{title:'GitHub 只读与补丁',dep:'git',hint:'参考文本中仅填一个公开文件链接，例如 https://github.com/owner/repo/blob/main/path.txt。分支名不能含斜杠。只读最多 24,000 字符的公开文本，本机生成补丁，不登录、不推送。'}
+};
+const toolProviders=['minimax','kimi-api','deepseek','stepfun',...geminiProviders];
+let toolStatus=null;
+
+function renderToolProviders(){
+  const select=byId('tool-lead'),previous=select.value;
+  select.replaceChildren(new Option('自动选择',''));
+  for(const id of toolProviders){
+    const provider=providers.find(p=>p.id===id);
+    if(!provider&&id!==previous)continue;
+    const option=new Option(providerName(id)+(provider?.available?'':'（不可用）'),id);
+    option.disabled=!provider?.available;
+    select.add(option);
+  }
+  select.value=previous;
+}
+
+// Keep CSV/TSV headers intact. A single upload goes to the tool without a file-name prefix.
+function toolMaterial(mode){
+  if(mode==='python'&&attachments.length===1)return attachments[0].text||'';
+  return mode==='github'?byId('material').value.trim():joinedMaterial();
+}
+function toolRoute(prompt){
+  const mode=byId('tool-mode').value,lead=byId('tool-lead').value;
+  const {dep,title}=toolModes[mode];
+  const material=toolMaterial(mode),raw=byId('material').value.trim();
+  const {excluded}=imageAssignments(prompt.replace(/阶跃(?:星辰)?(?:\s*5)?/g,'Step5'));
+  if(excluded.has('step5'))excluded.add('stepfun');
+  const ready=id=>toolProviders.includes(id)&&!excluded.has(id)&&providers.some(p=>p.id===id&&p.available);
+  const checks={};
+  let error='';
+  if(!toolStatus)error='请连接支持本机工具的工作台。';
+  else if(dep&&!toolStatus[dep])error=title+' 需要先安装或启用 '+({python:'Python',blender:'Blender',git:'Git'})[dep]+'。';
+  else if(!toolProviders.some(ready))error='没有可用且符合任务要求的工具主办。';
+  else if(lead&&!ready(lead))error='指定的主办不可用或已被排除，请调整选择。';
+  else if(/(?:仅|只)(?:允许)?(?:限于?|限在|在|用)?本[地机]|(?:禁止|严禁|不要|不许|不可|不得|不能|不准|切勿|不允许|不)(?:外发|联网|上传|调用模型|发给模型)|local[ -]only|offline only|do not upload|do not send/i.test(prompt))
+    error='本机工具仍需发送任务给模型。仅在本机处理时，请关闭此选项并预览本机步骤。';
+  else if(attachments.some(a=>a.png))error='本机工具只接收文本。请移除图片，或关闭本机工具使用图片处理。';
+  else if(pdfPathPattern.test(material)||pdfPathPattern.test(prompt))error='本机 PDF 路径不会发给模型，请改用正文。';
+  else if(mode==='github'&&(attachments.length||!/^https:\/\/github\.com\/[^/\s?#]+\/[^/\s?#]+\/blob\/[^/\s?#]+\/[^\s?#]+$/.test(material)))
+    error='请只在参考文本中粘贴一个公开 GitHub 文件链接。';
+  else if(mode==='python'&&(!material.trim()||attachments.length>1||attachments.length&&(!/\.(?:csv|tsv|txt)$/i.test(attachments[0].name)||raw)))
+    error='请粘贴表格文本或添加一份 CSV、TSV、TXT 附件，两种方式选一种。';
+  else if(['files','blender'].includes(mode)&&material.length>24000)error='参考材料合计不能超过 24,000 字符。';
+  if(mode==='python'||mode==='blender'){
+    const value=byId('tool-count').value;
+    if(value!=='')checks.count=Number(value);
+  }else if(byId('tool-contains').value.trim())checks.contains=byId('tool-contains').value.trim();
+  return {type:'tools',toolMode:mode,lead,material,checks,error};
+}
+function syncToolOptions(active,busy){
+  const mode=byId('tool-mode').value,number=mode==='python'||mode==='blender';
+  byId('tool-switch').hidden=!toolStatus&&!active;
+  byId('use-tools').disabled=busy||previewBusy;
+  byId('tool-options').hidden=!active;
+  byId('tool-options').disabled=!active||busy;
+  byId('smart-plan').closest('label').hidden=active;
+  byId('planner').hidden=active||!byId('smart-plan').checked;
+  if(!active)return;
+  byId('model-routing').hidden=byId('model-routing').disabled=true;
+  for(const option of byId('tool-mode').options){
+    const {dep,title}=toolModes[option.value],missing=dep&&!toolStatus?.[dep];
+    option.disabled=!!missing;
+    const label=title+(missing?'（未检测到）':'');
+    if(option.textContent!==label)option.textContent=label;
+  }
+  byId('tool-text-field').hidden=byId('tool-contains').disabled=number;
+  byId('tool-count-field').hidden=byId('tool-count').disabled=!number;
+  byId('tool-count-label').textContent=mode==='python'?'期望输出行数':'期望物体数';
+  byId('tool-count').min=mode==='python'?'0':'1';
+  byId('tool-count').max=mode==='python'?'10000':'40';
+  byId('tool-hint').textContent=toolModes[mode].hint;
+  byId('tool-material').textContent=mode==='github'?'填写公开文件链接':mode==='python'?'粘贴表格文本':'填写参考文本';
+}
+byId('use-tools').addEventListener('change',refreshDraft);
+byId('tool-mode').addEventListener('change',()=>{
+  byId('tool-count').value=byId('tool-contains').value='';
+  refreshDraft();
+});
+byId('tool-lead').addEventListener('change',updateSubmit);
+byId('tool-material').addEventListener('click',()=>showReference(true));
+
 function specialMode(){
   const photos=attachments.filter(a=>a.png),photo=photos[0],prompt=byId('prompt').value.trim();
+  if(byId('use-tools').checked)return toolRoute(prompt);
   if(photo){
     const mode=byId('picture-mode').value;
     const multi=photos.length>1;
@@ -883,14 +1068,16 @@ function specialMode(){
 function fileProblem(special=specialMode()){
   if(special?.type==='pdf')return '';
   if(attachments.some(a=>a.report&&!a.text))return '有 PDF 未提取到正文。可单独做本机页数与图幅检查，或移除后添加截图。';
-  if(joinedMaterial().length>100000)return '参考材料合计超过 10 万字符，请移除部分附件或缩短正文。';
+  if((special?.type==='tools'?special.material:joinedMaterial()).length>100000)return '参考材料合计超过 10 万字符，请移除部分附件或缩短正文。';
   return special?.error||'';
 }
 function syncAttachments(){
   const route=specialMode(),photo=route?.photo,problem=fileProblem(route);
   const busy=sending||readingFiles||!!planningJobId;
   byId('file-button').disabled=busy;
-  byId('prompt').required=!route;
+  const tools=route?.type==='tools';
+  syncToolOptions(tools,busy);
+  byId('prompt').required=!route||tools;
   byId('prompt').readOnly=sending;
   byId('material').readOnly=sending;
   byId('picture-mode').disabled=busy;
@@ -904,17 +1091,22 @@ function syncAttachments(){
   byId('picture-mode').querySelector('[value="live2d"]').disabled=n>1;
   if(n>1)byId('auto-picture').textContent='多图问答 · 自动选模';
   else byId('auto-picture').textContent='图片问答 · 自动选模';
-  byId('pdf-options').hidden=!pdfOnly();
+  byId('pdf-options').hidden=tools||!pdfOnly();
   byId('reference-toggle').hidden=!byId('material').value&&byId('reference-editor').hidden;
   byId('reference-toggle').textContent=byId('material').value?'参考文本 · '+byId('material').value.length+' 字':'参考文本';
-  byId('material-count').textContent=joinedMaterial().length.toLocaleString('zh-CN')+' 字符';
-  document.querySelector('#task-form .routing').hidden=!!route;
+  byId('material-count').textContent=(tools?route.material:joinedMaterial()).length.toLocaleString('zh-CN')+' 字符';
+  document.querySelector('#task-form .routing').hidden=!!route&&!tools;
   byId('attachments').querySelectorAll('button').forEach(b=>b.disabled=busy);
   const docs=attachments.filter(a=>!a.png);
   const notes=docs.flatMap(a=>a.warning?[a.name+' · '+a.warning]:[]);
-  if(docs.length&&route?.type!=='pdf')notes.push('已在本机读取 '+docs.length+' 份材料。模型任务使用文件名和提取的正文，不发送文档原件、插图或版式。');
+  if(docs.length&&tools&&route.toolMode==='python')notes.push('只使用表格文本，不发送文件名。');
+  else if(docs.length&&route?.type!=='pdf'&&route?.toolMode!=='github')notes.push('已在本机读取 '+docs.length+' 份材料。模型任务使用文件名和提取的正文，不发送文档原件、插图或版式。');
   showMessage('file-notice',readingFiles?'正在本机读取附件…':notes.join(' '));
-  if(route){
+  if(tools){
+    byId('submit').disabled=!!dictation||busy||!synced||previewBusy||!byId('prompt').value.trim();
+    byId('submit-label').textContent='运行工具任务';
+    byId('execution-summary').textContent=(route.lead?providerName(route.lead):'自动选模')+' · '+toolModes[route.toolMode].title+' · 按需返修';
+  }else if(route){
     byId('model-routing').disabled=true;
     byId('submit').disabled=!!dictation||sending||!synced||previewBusy;
     const rig=route.type==='live2d';
@@ -930,6 +1122,11 @@ function syncAttachments(){
   }
 }
 async function submitSpecial(route,prompt){
+  if(route.type==='tools'){
+    const {toolMode,lead,material,checks,error}=route;
+    if(error)throw Error(error);
+    return api('/api/tools/jobs',{prompt,material,toolMode,...(lead?{lead}:{}),...(Object.keys(checks).length?{checks}:{})});
+  }
   if(route.type==='pdf')return api('/api/jobs',{prompt:prompt||'核对附件 PDF 页数和图幅',localAction:'attachment-pdf',reports:attachments.map(({report,proof})=>({report,proof}))});
   if(route.type==='live2d')return api('/api/skills/live2d',{prompt,png:route.photo.png});
   const payload=route.photos.length>1?{images:route.photos.map(a=>a.png),imageLabels:route.photos.map(a=>boardLabel(a.name)),boardReview:route.boards}:{png:route.photo.png};
@@ -1130,7 +1327,7 @@ byId('task-form').addEventListener('submit', async event => {
   event.preventDefault();
   if (sending || byId('submit').disabled) return;
   const prompt = byId('prompt').value.trim();
-  if (!prompt&&!specialMode()) { showMessage('form-error', '请填写任务说明。'); byId('prompt').focus(); return; }
+  if (!prompt&&(!specialMode()||byId('use-tools').checked)) { showMessage('form-error', '请填写任务说明。'); byId('prompt').focus(); return; }
   sending = true;
   showMessage('form-error', '');
   updateSubmit();
@@ -1156,6 +1353,9 @@ byId('task-form').addEventListener('submit', async event => {
       ...(smart&&byId('trial').checked?{trial:methodPreview.trial,autoSample:!!methodPreview.autoSample}:{}),
     });
     byId('prompt').value = '';
+    byId('use-tools').checked=false;
+    byId('tool-mode').value='files';
+    byId('tool-lead').value=byId('tool-count').value=byId('tool-contains').value='';
     byId('quality').checked=false;
     manualQuality=null;
     undoVoice = null;

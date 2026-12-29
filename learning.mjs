@@ -1,9 +1,9 @@
 // Only compact per-task observations survive job archival. No prompts, drafts or materials.
-export const labels={write:'写作与交付',analysis:'分析与核对',code:'代码与调试',layout:'排版与展板',translate:'翻译',extract:'摘要与提取',bulk:'批量初读',general:'一般问答',vision:'图片问答',boards:'展板联审',live2d:'Live2D 分层'};
+export const labels={write:'写作与交付',analysis:'分析与核对',code:'代码与调试',layout:'排版与展板',translate:'翻译',extract:'摘要与提取',bulk:'批量初读',general:'一般问答','tool-files':'工具 · 文本编辑','tool-blender':'工具 · Blender 建模','tool-python':'工具 · 表格核算','tool-github':'工具 · GitHub 补丁',vision:'图片问答',boards:'展板联审',live2d:'Live2D 分层'};
 const defaults={'gemini-neon':'gemini-4-neon','gemini-carbon':'gemini-4-carbon','kimi-api':'kimi-k3.1-pro',minimax:'minimax-m4',deepseek:'deepseek-flash',stepfun:'step-5'};
 const names={'gemini-neon':'Gemini Neon','gemini-carbon':'Gemini Carbon','kimi-api':'Kimi',minimax:'MiniMax',deepseek:'DeepSeek',stepfun:'Step 5'};
 const mean=a=>a.length?a.reduce((s,n)=>s+n,0)/a.length:null;
-const eligibleJob=j=>['task','routed','skill'].includes(j.kind)&&!/(?:连通|连接|接口|计量|冒烟)(?:性|验证|检查|复测|测试|示例)|模拟(?:排班|对账|数据)|[（(【\[]模拟|合成数据|^示例|^\s*(?:仅|只)(?:返回|回复)|smoke test/i.test(j.prompt);
+const eligibleJob=j=>['task','routed','skill','tools'].includes(j.kind)&&!/(?:连通|连接|接口|计量|冒烟)(?:性|验证|检查|复测|测试|示例)|模拟(?:排班|对账|数据)|[（(【\[]模拟|合成数据|^示例|^\s*(?:仅|只)(?:返回|回复)|smoke test/i.test(j.prompt);
 export function category(prompt,skill,bulk=false){
   if(skill==='vision'||skill==='live2d')return skill;
   if(bulk)return 'bulk';
@@ -16,6 +16,7 @@ export function category(prompt,skill,bulk=false){
   return 'general';
 }
 export function pool(type){
+  if(type?.startsWith('tool-'))return ['minimax','kimi-api','deepseek','stepfun','gemini-neon','gemini-carbon'];
   if(type==='live2d')return ['kimi-api'];
   if(type==='vision'||type==='boards')return ['kimi-api','minimax','gemini-neon','gemini-carbon'];
   return [...(['bulk','extract'].includes(type)?['deepseek']:[]),'kimi-api','minimax','stepfun','gemini-neon','gemini-carbon'];
@@ -46,13 +47,17 @@ function assessment(job,side,prior){
   const rounds=job.delivery?.rounds||[];
   const paired=!!job.comparison?.items?.length;
   const round=side?job.comparison:paired?rounds[0]:rounds.at(-1);
-  const revised=!side&&(job.stages.some(s=>s.role==='revision')||job.reviewOnly||prior?.revised);
+  const revised=!side&&(job.kind==='tools'
+    ?job.toolLog.some((entry,i)=>!entry.ok||i>0&&entry.tool!=='finish')
+    :job.stages.some(s=>s.role==='revision')||job.reviewOnly||prior?.revised);
   const hardFail=round?.unmatched>0||round?.inspected?.items?.some(t=>!t.pass);
   const judged=round?.items?.length&&!round.items.some(t=>t.verdict==='UNCERTAIN');
   const reject=hardFail||judged&&(round.items.some(t=>t.verdict==='REVISE')||round.issues?.length);
   let quality=null,source='未验收';
   if(feedback){
     quality={adopt:100,edit:60,reject:0}[feedback];source='用户';
+  }else if(job.kind==='tools'&&['pass','revise'].includes(job.codexReview?.verdict)){
+    quality=job.codexReview.verdict==='pass'?100:0;source='Codex 复核';
   }else if(paired){
     // Both models get one attempt for paired evidence. A subsequent repair is still billed.
     quality=reject?0:judged?100:null;source='对照';
@@ -86,7 +91,7 @@ export function observe(ledger,j){
     const entry={root,job:j.id,type,side,at:j.finishedAt||j.createdAt,provider:stage.provider,
       model:stage.reusedFrom&&previous?previous.model:modelId(stage),base:previous,
       cost:plus(sum(charge),previous?.cost),ms:plus(sum(s=>Date.parse(s.finishedAt)-Date.parse(s.startedAt)),previous?.ms),
-      errors:(previous?.errors||0)+Number(stages.some(s=>s.status==='failed')),
+      errors:(previous?.errors||0)+Number(stages.some(s=>s.status==='failed')||j.kind==='tools'&&j.status==='failed'),
       ...assessment(j,side,previous)};
     if(i<0)ledger.push(entry);else ledger[i]=entry;
   }

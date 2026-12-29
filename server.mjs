@@ -1,4 +1,7 @@
 import {dataHome} from './platform.mjs';
+import {detectTools,loadArtifact,outputDir} from './relay-tools.mjs';
+import {kimiVision} from './skills/vision.mjs';
+import {relayQueue,route} from './mcp-queue.mjs';
 import http from 'node:http';
 import path from 'node:path';
 import os from 'node:os';
@@ -68,7 +71,9 @@ export async function createDesk({ offline=false, dataDir = offline ? path.join(
     } else throw Error('任务历史文件格式异常。');
   } catch (e) { if (e.code !== 'ENOENT') throw e; }
   const stageRoot = await mkdtemp(path.join(os.tmpdir(),'official-desk-'));
-  let providers = await detect();
+  const [initial,tools]=await Promise.all([detect(),detectTools(dataDir)]);
+  let providers=initial;
+  const toolStatus={blender:!!tools.blender,python:!!tools.python,git:!!tools.git};
   let active = null;
   let closed = false;
   let saving = null;
@@ -139,7 +144,7 @@ export async function createDesk({ offline=false, dataDir = offline ? path.join(
     const material = pending.get(job.id) || '';
     pending.delete(job.id);
     const execute=job.kind==='skill'?executeSkill:executeJob;
-    try { await execute(job,material,{runClient:run,root:stageRoot,dataDir,history:jobs,signal:controller.signal,changed:persist,deepseekCurrency,ledger}); }
+    try { await execute(job,material,{runClient:run,tools,vision:run===runClient?kimiVision:undefined,root:stageRoot,dataDir,history:jobs,signal:controller.signal,changed:persist,deepseekCurrency,ledger}); }
     finally { active = null; refreshGeminiQuota(job); observe(ledger,job); pruneHistory(); persist(); if (!closed) setImmediate(pump); }
   };
   function cancel(job) {
@@ -150,6 +155,20 @@ export async function createDesk({ offline=false, dataDir = offline ? path.join(
     for (const stage of job.stages) if (stage.status==='pending') stage.status='skipped';
     pruneHistory(); persist();
   }
+  const sources=new WeakMap();
+  const relay=relayQueue({
+    getProviders:()=>providers,getJobs:()=>jobs,ledger,cancel,dataDir,tools,sources,
+    enqueue(job,material){
+      if(storageError)throw Error(storageError);
+      if(closed||jobs.filter(j=>!terminal.has(j.status)).length>=6)throw Error('队列已满，请稍后用原任务凭据重试。');
+      jobs.unshift(job);pending.set(job.id,material);persist();setImmediate(pump);
+    },
+    async save(job){
+      if(job.kind==='tools')observe(ledger,job);
+      persist();await saving;
+      if(storageError)throw Error(storageError);
+    }
+  });
   const server = http.createServer(async (req,res) => {
     res.setHeader('Cache-Control','no-store');
     res.setHeader('X-Content-Type-Options','nosniff');
@@ -162,7 +181,7 @@ export async function createDesk({ offline=false, dataDir = offline ? path.join(
       if (!['127.0.0.1:'+port, 'localhost:'+port].includes(host)) throw problem(403,'仅接受本机连接。');
       if (req.headers.origin && req.headers.origin !== 'http://'+host) throw problem(403,'请求来源不匹配。');
       const uri = req.url;
-      if (req.method === 'GET' && uri === '/health') return json(200,{app:'modelrelay',version:1,release,offline});
+      if (req.method === 'GET' && uri === '/health') return json(200,{app:'modelrelay',version:1,relay:1,release,offline});
       if (req.method === 'GET' && textTypes.has(uri)) {
         const [file,type] = textTypes.get(uri);
         const raw = await readFile(path.join(here,'public',file),'utf8');
@@ -176,7 +195,26 @@ export async function createDesk({ offline=false, dataDir = offline ? path.join(
           const {detectStep}=await import('./step-client.mjs');
           Object.assign(step,await detectStep());
         }
-        return json(200,{offline,windows:process.platform==='win32',providers,jobs,learning:{...report(ledger,providers),autoSample,rateable:jobs.filter(rateable).map(j=>j.id)},billing:summarizeBilling(jobs,archivedBilling,archivedLocalCompleted),billingSettings:{deepseekCurrency},workspaceMode:'每个模型阶段使用独立临时目录。',storageError});
+        return json(200,{offline,windows:process.platform==='win32',providers,jobs,toolStatus,learning:{...report(ledger,providers),autoSample,rateable:jobs.filter(rateable).map(j=>j.id)},billing:summarizeBilling(jobs,archivedBilling,archivedLocalCompleted),billingSettings:{deepseekCurrency},workspaceMode:'每个模型阶段使用独立临时目录。',storageError});
+      }
+      const toolFile=/^\/api\/tools\/([a-f0-9-]{36})\/(preview|open)$/.exec(uri);
+      if(toolFile){
+        const job=jobs.find(j=>j.kind==='tools'&&j.id===toolFile[1]&&j.toolFiles?.length);
+        if(!job)throw problem(404,'未找到该工具产物。');
+        if(toolFile[2]==='preview'&&req.method==='GET'){
+          const buffer=await loadArtifact(dataDir,job,'preview.png').catch(()=>null);
+          if(!buffer)throw problem(404,'没有有效的场景预览。');
+          res.writeHead(200,{'Content-Type':'image/png'});return res.end(buffer);
+        }
+        if(toolFile[2]==='open'&&req.method==='POST'){
+          await readJson(req);
+          const dir=await outputDir(dataDir,job);
+          const exe=process.platform==='win32'?path.join(process.env.SystemRoot,'explorer.exe'):process.platform==='darwin'?'open':'xdg-open';
+          const child=spawn(exe,[dir],{stdio:'ignore',detached:true,windowsHide:false,shell:false});
+          await new Promise((ok,fail)=>{child.once('spawn',ok);child.once('error',fail)});child.unref();
+          return json(200,{ok:true});
+        }
+        throw problem(405,'不支持的操作。');
       }
       const artifact=/^\/api\/artifacts\/([a-f0-9-]{36})\/(initial|revision)\/(review|play|folder)$/.exec(uri);
       if(artifact){
@@ -208,6 +246,25 @@ export async function createDesk({ offline=false, dataDir = offline ? path.join(
         finally{readingFiles--}
       }
       const body = await readJson(req);
+      if(uri==='/api/tools/jobs'){
+        if(!body.toolMode)throw problem(400,'请选择本机工具。');
+        if(storageError)throw problem(500,storageError);
+        if(closed||jobs.filter(j=>!terminal.has(j.status)).length>=6)throw problem(429,'队列已满，请稍后重试。');
+        let task;
+        try{task=route({...body,task:body.prompt},providers,ledger,tools)}
+        catch(e){throw problem(400,e.code||e instanceof TypeError?'工具任务参数无效。':e.message)}
+        const {job,material}=task;
+        if(material&&job.toolMode!=='github'){
+          job.hadReference=true;sources.set(job,material);
+        }
+        jobs.unshift(job);pending.set(job.id,material);persist();setImmediate(pump);
+        return json(202,{ok:true,id:job.id,jobId:job.id});
+      }
+      if(uri==='/api/relay'){
+        if(req.headers.origin!=='http://'+host)throw problem(403,'需要本机工作台发起请求。');
+        try{return json(200,await relay(body))}
+        catch(e){throw problem(400,e.code||e instanceof TypeError?'工作台无法处理此请求。':e.message)}
+      }
       if(body.localAction==='attachment-pdf'){
         if(!Array.isArray(body.reports)||!body.reports.length||body.reports.length>8||
           !body.reports.every(r=>typeof r?.report==='string'&&r.proof===signReport(r.report)))

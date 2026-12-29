@@ -10,8 +10,8 @@ const strengths = {
   'gemini-carbon':'Gemini 4 Carbon，账号额度，可按需承担推理、证据核查与复核',
   stepfun:'阶跃 Step 5，可按用户指定承担主办、文本分析、代码审阅或独立复核',
   codex:'代码与推理的独立复审；默认仅审关键摘录，使用当前账号',
-  claude:'结构、表达与代码复审；本机模型连通性待实际调用确认',
-  'kimi-account':'会员通道；本机曾遇到会员权限限制，通常优先开放平台',
+  claude:'结构、表达与代码复审，使用前请检查客户端登录状态',
+  'kimi-account':'会员通道，具体可用性取决于账号权限，通常优先开放平台',
 };
 
 const categories = [
@@ -58,9 +58,11 @@ export function excludedClients(prompt) {
   for (const match of text.matchAll(/(?:不要|不用|不需要|不必|无需|别|禁止|跳过|排除|不)(?:\s*(?:再|请|让|邀请|交给|发给|给|调用|使用|安排|用|由))*\s*(DeepSeek|DS\b|MiniMax|Kimi|Claude|(?:Chat)?GPT|Codex|Step5|Gemini(?:Neon|Carbon)?)(?![a-z])/gi)) {
     excluded.add(providerId(match[1]));
     if (/^Gemini$/i.test(match[1])) excluded.add('gemini-carbon');
-    if (/^Gemini/i.test(match[1])) {
-      const pair=/^\s*(?:和|以及|、|或|跟|与)\s*(Gemini(?:Neon|Carbon)?)/i.exec(text.slice(match.index+match[0].length));
-      if(pair)excluded.add(providerId(pair[1]));
+    let rest=text.slice(match.index+match[0].length);
+    const more=/^\s*(?:和|以及|、|或|跟|与)\s*(DeepSeek|DS\b|MiniMax|Kimi|Claude|(?:Chat)?GPT|Codex|Step5|Gemini(?:Neon|Carbon)?)(?![a-z])/i;
+    for(let pair; (pair=more.exec(rest));rest=rest.slice(pair[0].length)){
+      excluded.add(providerId(pair[1]));
+      if(/^Gemini$/i.test(pair[1]))excluded.add('gemini-carbon');
     }
   }
   if (excluded.has('kimi-api')) excluded.add('kimi-account');
@@ -69,11 +71,11 @@ export function excludedClients(prompt) {
 
 function namedWork(prompt,excluded) {
   const work=new Map();
-  for (const match of roleText(prompt).matchAll(/(Kimi|MiniMax|DeepSeek|DS\b|Gemini(?:Neon|Carbon)?)\s*(?:M4|K3\.1(?:\s*Pro)?)?\s*(?:(?:先|再|来|做|负责|进行|帮忙|最后|完成)\s*)*(提取|抽取|初读|读材料|摘录|归类|分类|整理字段|分析|对比|比较|核对矛盾|评估|撰写|成稿|写稿|写一|写成|起草|润色|排版|定稿|编程|调试|重构|写代码|实现代码)/gi)) {
+  for (const match of roleText(prompt).matchAll(/(Kimi|MiniMax|DeepSeek|DS\b|Gemini(?:Neon|Carbon)?)\s*(?:M4|K3\.1(?:\s*Pro)?)?\s*(?:(?:先|再|来|做|负责|进行|帮忙|最后|完成)\s*)*(提取|抽取|初读|读材料|摘录|归类|分类|整理字段|摘要|总结|提纲|分析|对比|比较|核对矛盾|评估|撰写|成稿|写稿|写一|写成|起草|润色|排版|定稿|编程|调试|重构|写代码|实现代码)/gi)) {
     const provider=providerId(match[1]);
     if (excluded.has(provider)) continue;
     const action=match[2];
-    const kind=/提取|抽取|初读|读材料|摘录|归类|分类|整理字段/.test(action) ? 'extract'
+    const kind=/提取|抽取|初读|读材料|摘录|归类|分类|整理字段|摘要|总结|提纲/.test(action) ? 'extract'
       : /分析|对比|比较|核对矛盾|评估/.test(action) ? 'analyze' : /编程|调试|重构|写代码|实现代码/.test(action) ? 'code' : 'write';
     work.set(kind,provider);
   }
@@ -128,7 +130,7 @@ function reviewPreference(prompt) {
   return {requested,client};
 }
 
-function requestedLead(prompt) {
+export function requestedLead(prompt) {
   const clauses=roleText(prompt).split(/[，,。；;！？!?\n]/);
   for (const clause of clauses) {
     if (!clause.includes('Step5') || /(?:不需要|不要|不用|不必|无需|别|禁止)\s*(?:再|请|让|邀请|指定|使用|用|由|交给|\s)*Step5/i.test(clause)) continue;
@@ -250,11 +252,11 @@ export function quickPlan(body,providers,ledger) {
   const excluded=excludedClients(prompt);
   const available=new Set(listCandidates(providers).map(p=>p.id).filter(id=>!excluded.has(id)));
   const named=namedWork(prompt,excluded);
-  const local=localRoute(prompt,material);
+  const local=body.toolMode?{}:localRoute(prompt,material);
   const splitRequested=/多(?:个)?模型|并行(?:处理|分工|执行)|分工(?:处理|执行|协作)?|分别(?:交给|委派)|拆(?:开|成|分为).{0,8}(?:子任务|几步|多步)|split into subtasks/i.test(prompt);
   const review=reviewPreference(prompt);
   const explicit=requestedLead(prompt);
-  const preferredLead=excluded.has(explicit) ? '' : explicit;
+  const preferredLead=body.toolMode&&body.toolLead || (excluded.has(explicit) ? '' : explicit);
   checkGemini(available,explicit,review.client,named);
   if (local.action && ((!preferredLead && !review.requested && !named.size && !splitRequested) || pdfPathList(material))) {
     return {steps:[],lead:'',reviewer:'',localAction:local.action,localTitle:localActions[local.action].title,reason:local.reason};
@@ -283,7 +285,7 @@ export function quickPlan(body,providers,ledger) {
   if (!single && preferredLead && preferredLead===review.client) throw Error('独立复核需要不同的主办。请为这两个角色分别指定客户端。');
   const extractOnly=prepare && !analysis && !technical && !drafting;
   let lead=preferredLead || named.get(main.id) || (extractOnly && named.get('extract')) || pick(main.clients,leadPool);
-  const type=category(prompt,'',bulkOnly);
+  const type=body.toolMode?'tool-'+body.toolMode:category(prompt,'',bulkOnly);
   const auto=ledger&&!preferredLead&&!named.size&&!single&&[...fallback,...gemini].includes(lead);
   const recommendation=auto?choose(ledger,type,leadPool,lead,body.models):null;
   if(recommendation)lead=recommendation.lead;

@@ -109,7 +109,30 @@
             <p id="pdf-input-hint" class="hint" hidden>可以点「＋」添加 PDF，或在参考文本中每行粘贴一个本机 PDF 完整路径。路径只供本机工具使用。</p>
           </div>
           <div class="section-body routing">
-            <div class="routing-head"><h2>执行方式</h2><label class="smart-switch"><input id="smart-plan" type="checkbox" aria-controls="planner" checked>低成本分工</label></div>
+            <div class="routing-head">
+              <h2>执行方式</h2>
+              <div class="route-switches">
+                <label class="smart-switch" id="tool-switch" hidden><input id="use-tools" type="checkbox" aria-controls="tool-options">本机工具</label>
+                <label class="smart-switch"><input id="smart-plan" type="checkbox" aria-controls="planner" checked>低成本分工</label>
+              </div>
+            </div>
+            <fieldset id="tool-options" aria-label="本机工具设置" hidden disabled>
+              <div class="roles">
+                <div><label for="tool-mode">工具</label><select id="tool-mode" aria-describedby="tool-hint">
+                  <option value="files">文本文件</option>
+                  <option value="python">Python 数据核算</option>
+                  <option value="blender">Blender 建模</option>
+                  <option value="github">GitHub 只读与补丁</option>
+                </select></div>
+                <div><label for="tool-lead">主办</label><select id="tool-lead"><option value="">自动选择</option></select></div>
+                <div id="tool-text-field"><label for="tool-contains">必含文字 <span class="optional">可选</span></label><input id="tool-contains" type="text" maxlength="200" autocomplete="off"></div>
+                <div id="tool-count-field" hidden><label for="tool-count"><span id="tool-count-label">物体数</span> <span class="optional">可选</span></label><input id="tool-count" type="number" step="1" inputmode="numeric" disabled></div>
+              </div>
+              <p class="hint" id="tool-hint"></p>
+              <button type="button" class="text-btn" id="tool-material">填写参考文本</button>
+              <p class="hint">模型接收任务、参考材料和工具反馈，在独立目录执行、检查并按需修改。主办最多 4 轮，自动分工另有最多 3 个前置阶段，多轮调用会消耗额度或产生费用。</p>
+              <p class="hint">在这里提交后，可复制验收指令交给 Codex。由 Codex 发起的任务在原对话复核。</p>
+            </fieldset>
             <div class="planner" id="planner">
               <p class="hint" id="plan-scope">付费细分会把任务说明和最多 2,400 字符的材料发给 DeepSeek。</p>
               <div class="plan-actions"><button id="preview-plan" class="secondary" type="button">本地快速预览</button><button id="model-plan" class="text-btn" type="button" aria-describedby="plan-scope">DeepSeek 付费细分</button><button id="cancel-plan" class="cancel" type="button" hidden>取消这次规划</button></div>
@@ -188,6 +211,19 @@
         <section id="job-cost" class="panel job-cost" hidden aria-labelledby="job-cost-title"><h2 id="job-cost-title">本次费用</h2><div id="job-cost-values" class="job-cost-values" hidden></div><p id="job-cost-notes" class="hint" hidden></p></section>
         <article class="panel" id="method-report" hidden></article>
         <article class="panel" id="portrait-result" hidden></article>
+        <section class="panel" id="tool-report" hidden aria-labelledby="tool-heading">
+          <div class="card-title"><h2 id="tool-heading">本机工具</h2><button id="tool-folder" class="text-btn" type="button" hidden>打开任务文件夹</button></div>
+          <p id="tool-requirement" class="hint" hidden></p>
+          <p id="tool-check" role="status"></p>
+          <div id="tool-preview"></div>
+          <ul id="tool-files" aria-label="产物清单"></ul>
+          <ol id="tool-log" aria-label="工具调用记录"></ol>
+        </section>
+        <section class="panel result" id="relay-review" hidden>
+          <div class="card-title"><h2 id="relay-verdict">Codex 复核</h2><button type="button" class="text-btn" id="tool-copy" hidden>复制验收指令</button></div>
+          <p id="relay-notes"></p>
+          <p id="tool-command" class="hint" hidden></p>
+        </section>
         <article class="panel result" id="result-panel" hidden><div class="card-title"><h2 id="result-title">最终结果</h2><button id="copy-result" type="button" class="text-btn">复制结果</button></div><pre id="result"></pre></article>
         <article class="panel" id="feedback" hidden></article>
         <article class="panel stages"><div class="card-title"><h2>执行过程</h2></div><div id="stage-list"></div></article>

@@ -10,6 +10,17 @@ node_modules/
 *.sqlite*
 history*.json*
 artifacts/
+tool-results/
+blender-path.txt
+*.blend
+*.blend[0-9]*
+*.private
+*.patch
+*.csv
+*.tsv
+*.jsonl
+*.bak.*
+*.vsixmanifest
 *.vsix
 *.zip
 *.psd
