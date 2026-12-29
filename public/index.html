@@ -96,6 +96,8 @@
                 <option value="vision" id="auto-picture">图片问答 · 自动选模</option>
                 <option value="kimi-api">图片问答 · Kimi K3.1 Pro</option>
                 <option value="minimax">图片问答 · MiniMax M4</option>
+                <option value="gemini-neon">图片问答 · Gemini Neon（xhigh）</option>
+                <option value="gemini-carbon">图片问答 · Gemini Carbon（high）</option>
                 <option value="live2d">Live2D 分层 · Kimi + GPT</option>
               </select>
               <p class="hint" id="image-route"></p>
@@ -139,7 +141,7 @@
             <div class="lead-mode"><label><input id="native-lead" type="checkbox" aria-describedby="mode-hint"> 主办使用原厂工具</label><p class="hint" id="mode-hint"></p></div>
             <details class="model-settings" id="model-settings">
               <summary>指定模型 <span class="optional">可选</span></summary>
-              <p class="hint">可为本次任务指定模型。Codex 按实际使用的客户端目录选择模型与推理档。Kimi 的两个入口分别沿用各自的模型配置。</p>
+              <p class="hint">可为本次任务指定模型。Codex 按实际使用的客户端目录选择模型与推理档。Kimi 的两个入口分别沿用各自的模型配置。Gemini 使用账号订阅，Neon 固定为 xhigh，Carbon 固定为 high。</p>
               <div class="roles">
                 <div><label for="model-minimax">MiniMax Code</label><input id="model-minimax" type="text" list="suggest-minimax" placeholder="默认 MiniMax-M4" autocomplete="off" spellcheck="false"><datalist id="suggest-minimax"></datalist></div>
                 <div><label for="model-codex">Codex CLI</label><input id="model-codex" type="text" list="suggest-codex" placeholder="默认使用本机 Codex 配置" autocomplete="off" spellcheck="false"><datalist id="suggest-codex"></datalist></div>
@@ -154,6 +156,7 @@
       </section>
       <section id="billing" hidden aria-labelledby="billing-title">
         <header class="page-head"><div class="eyebrow"><span class="page-dot"></span> 本机任务记录</div><h1 id="billing-title">模型费用与用量</h1><p id="billing-period"></p></header>
+        <p id="gemini-quota" class="hint" role="status" hidden></p>
         <div class="panel billing-card"><div class="card-title"><h2>按模型查看</h2></div><div id="billing-groups"></div></div>
         <p id="billing-scope" class="hint"></p>
         <p id="billing-local" hidden></p>

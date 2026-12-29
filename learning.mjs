@@ -1,7 +1,7 @@
 // Only compact per-task observations survive job archival. No prompts, drafts or materials.
 export const labels={write:'写作与交付',analysis:'分析与核对',code:'代码与调试',layout:'排版与展板',translate:'翻译',extract:'摘要与提取',bulk:'批量初读',general:'一般问答',vision:'图片问答',boards:'展板联审',live2d:'Live2D 分层'};
-const defaults={'kimi-api':'kimi-k3.1-pro',minimax:'minimax-m4',deepseek:'deepseek-flash',stepfun:'step-5'};
-const names={'kimi-api':'Kimi',minimax:'MiniMax',deepseek:'DeepSeek',stepfun:'Step 5'};
+const defaults={'gemini-neon':'gemini-4-neon','gemini-carbon':'gemini-4-carbon','kimi-api':'kimi-k3.1-pro',minimax:'minimax-m4',deepseek:'deepseek-flash',stepfun:'step-5'};
+const names={'gemini-neon':'Gemini Neon','gemini-carbon':'Gemini Carbon','kimi-api':'Kimi',minimax:'MiniMax',deepseek:'DeepSeek',stepfun:'Step 5'};
 const mean=a=>a.length?a.reduce((s,n)=>s+n,0)/a.length:null;
 const eligibleJob=j=>['task','routed','skill'].includes(j.kind)&&!/(?:连通|连接|接口|计量|冒烟)(?:性|验证|检查|复测|测试|示例)|模拟(?:排班|对账|数据)|[（(【\[]模拟|合成数据|^示例|^\s*(?:仅|只)(?:返回|回复)|smoke test/i.test(j.prompt);
 export function category(prompt,skill,bulk=false){
@@ -17,8 +17,8 @@ export function category(prompt,skill,bulk=false){
 }
 export function pool(type){
   if(type==='live2d')return ['kimi-api'];
-  if(type==='vision'||type==='boards')return ['kimi-api','minimax'];
-  return [...(['bulk','extract'].includes(type)?['deepseek']:[]),'kimi-api','minimax','stepfun'];
+  if(type==='vision'||type==='boards')return ['kimi-api','minimax','gemini-neon','gemini-carbon'];
+  return [...(['bulk','extract'].includes(type)?['deepseek']:[]),'kimi-api','minimax','stepfun','gemini-neon','gemini-carbon'];
 }
 function modelId(s){
   const m=String(s.meter?.model||s.receipt?.model||s.model||defaults[s.provider]).toLowerCase();
@@ -132,7 +132,7 @@ export function choose(ledger,type,available,initial,models={}){
 }
 export function report(ledger,providers){
   const online=new Set(providers.filter(p=>p.available).map(p=>p.id));
-  const vision=['kimi-api','minimax'].find(id=>online.has(id));
+  const vision=['kimi-api','minimax','gemini-neon','gemini-carbon'].find(id=>online.has(id));
   return {groups:Object.entries(labels).map(([type,title])=>({type,title,rows:ranking(ledger,type,online)})),
     vision:vision?choose(ledger,'vision',online,vision).lead:'',
     boards:vision?choose(ledger,'boards',online,vision).lead:''};

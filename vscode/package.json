@@ -2,7 +2,7 @@
   "name": "modelrelay",
   "displayName": "ModelRelay",
   "description": "在辅助侧栏或编辑器标签页使用本机工作台，分工处理任务、审阅结果并查看费用。",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "local-tools",
   "engines": {
     "vscode": "^1.106.0"

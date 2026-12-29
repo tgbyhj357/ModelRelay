@@ -2,6 +2,8 @@ import path from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {mkdir,mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {updateMeter} from '../billing.mjs';
+import {geminiModels} from '../gemini-client.mjs';
+import {assertRouteAssignments,excludedClients} from '../routing.mjs';
 import {kimiVision} from './vision.mjs';
 
 const now=()=>new Date().toISOString();
@@ -19,7 +21,9 @@ export function skillJob(body,providers){
   if(body.material&&body.skill==='live2d')throw Error('分层仅使用原画与任务说明，请移除其他材料。');
   if(body.skill==='vision'){
     const lead=body.lead;
-    if(!['kimi-api','minimax'].includes(lead)||!providers.some(p=>p.id===lead&&p.available))throw Error('请选择可用的 Kimi 开放平台或 MiniMax。');
+    if(excludedClients(prompt).has(lead))throw Error('已排除所选图片模型，请调整分工。');
+    if(!['kimi-api','minimax',...Object.keys(geminiModels)].includes(lead)||!providers.some(p=>p.id===lead&&p.available))throw Error('请选择可用的 Kimi 开放平台、MiniMax 或 Gemini。');
+    assertRouteAssignments(prompt,[{role:'lead',provider:lead}]);
     const board=body.boardReview===true;
     if(board&&images.length<2)throw Error('展板联审需要至少两张图。');
     const labels=body.imageLabels??images.map(()=> '');
@@ -39,7 +43,7 @@ export async function executeSkill(job,material,{runClient,root,dataDir,history=
   const dir=artifactDir(dataDir,job.id);
   async function stage(provider,role,title,fn){
     signal.throwIfAborted();
-    const st={provider,role,title,status:'running',startedAt:now(),model:provider==='codex'?'':provider==='kimi-api'?'kimi-k3.1-pro':provider==='minimax'?'MiniMax-M4':''};
+    const st={provider,role,title,status:'running',startedAt:now(),model:geminiModels[provider]?.model || (provider==='codex'?'':provider==='kimi-api'?'kimi-k3.1-pro':provider==='minimax'?'MiniMax-M4':'')};
     if(provider!=='local')st.meter=updateMeter(st);
     job.stages.push(st);changed();
     try{

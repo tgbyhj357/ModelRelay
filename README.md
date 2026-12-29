@@ -1,6 +1,6 @@
 # ModelRelay · 多模型协作台
 
-在一个本机页面或 VS Code 侧栏中分配任务、比较模型表现、复核结果和查看用量。可以只安装一个客户端，也可以按任务选用 Kimi、MiniMax、DeepSeek、Step、Codex 和 Claude Code。
+在一个本机页面或 VS Code 侧栏中分配任务、比较模型表现、复核结果和查看用量。可以只安装一个客户端，也可以按任务选用 Kimi、MiniMax、DeepSeek、Step、Gemini、Codex 和 Claude Code。
 
 **[English quick start](#english-quick-start) · [模型接入](#模型接入) · [平台支持](#平台支持) · [隐私与费用](#隐私与费用)**
 
@@ -37,6 +37,7 @@ npm start
 
 | 入口 | 接入方式和限制 |
 | --- | --- |
+| Gemini Neon / Carbon | 使用 Google 登录和账号额度，见 [Gemini 配置](#gemini-neon-与-carbon)。 |
 | DeepSeek | 使用 PATH 中的 `dsh`，需要支持 `headless --permission-mode read-only --approval-policy never --json -` 的版本。模型由 DSH 配置决定。npm 版 DSH 可能要求比本项目更高的 Node 版本。 |
 | MiniMax | 安装并配置 `mcode`。默认请求 MiniMax-M4，可为文本任务填写其他模型 ID。工作台还可识别本地 `.runtime` 下的 MiniMax Code。 |
 | Kimi | 使用新版 `kimi`。账号配置沿用 `KIMI_CODE_HOME` 或 `~/.kimi-code`。按量配置单独放在下表数据根目录的 `KimiPlatform` 子目录。Windows 可运行 `Kimi-API.cmd` 进行登录。其他平台只在配置这一步设置 `KIMI_CODE_HOME` 指向该子目录，然后运行 `kimi` 并选择模型。Kimi 视觉入口要求国内 Moonshot API 配置和对应模型权限。 |
@@ -45,6 +46,23 @@ npm start
 | Claude Code | 使用已登录的 `claude`，可指定模型。 |
 
 程序按 PATH 查找客户端。可以用 `MODELRELAY_DSH`、`MODELRELAY_MCODE`、`MODELRELAY_CODEX` 或 `MODELRELAY_CLAUDE` 指定受信任的可执行文件绝对路径，Windows 下需为 EXE。不要填带参数的命令行。
+
+## Gemini Neon 与 Carbon
+
+在 [Google Antigravity CLI](https://antigravity.google/docs/getting-started/?app=antigravity&tab=cli) 中运行 `agy login`，使用已有 Google 账号。可用 `agy models` 查看账号开放的模型，用 `agy usage` 查看剩余额度。Windows 也会检测 `%LOCALAPPDATA%\agy\bin\agy.exe`，其他系统会检测 `~/.local/bin/agy`。自定义安装可设置 `MODELRELAY_AGY` 为可执行文件绝对路径。
+
+| 输入任务 | 执行方式 |
+| --- | --- |
+| 只用 Neon 汇总下面的表格 | Gemini Neon 独立完成，推理档 XHigh |
+| MiniMax 主办，Carbon 复核 | MiniMax 出稿，Gemini Carbon 以 High 档复核 |
+| 添加几张展板，选 Gemini Carbon 和「展板联审」 | 同一会话比较多张图片 |
+| 不要用 Gemini，写一份摘要 | 同时排除 Neon 和 Carbon |
+
+泛称 Gemini 默认指 Neon。两款模型可以承担初读、子任务、主办或复核，也会按主办的实际表现分别积累评分。图片问答每次选择一个模型。Live2D 专用模板仍使用 Kimi 和 GPT。
+
+**账号与隐私**　工作台使用 Antigravity 的本地 ACP 会话。发送内容前先核对账号额度、会话型号和推理档。若检测到 API Key 计费模式、ADC 认证或开启了超额使用 AI Credits，会停止接入，请先在客户端切回账号模式并关闭超额消费。没有自动按量回退。若客户端无法提供所需型号、档位或额度信息，入口会显示不可用。
+
+两款模型共用账号额度。在「模型费用与用量」查看 5 小时及每周剩余比例，完成任务或点击「重新检测」时更新。任务结束后按客户端回报记录 token，订阅用量不折算为 API 现金费用。发送的内容由 Google 服务处理。工作台只传递任务所需的文本和已选图片，不向会话注册 MCP 服务。Antigravity 本身可能保留会话记录，请按其设置管理。
 
 ## 平台支持
 

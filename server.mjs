@@ -7,6 +7,7 @@ import {readDocument} from './skills/document.mjs';
 import { fileURLToPath } from 'node:url';
 import { readFile, mkdir, writeFile, rename, mkdtemp, rm } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
+import {detectGemini,geminiModels} from './gemini-client.mjs';
 import { detectClients, runClient } from './native-clients.mjs';
 import { makeJob, makePlanningJob, executeJob, resumeJob } from './workflow.mjs';
 import { quickPlan } from './routing.mjs';
@@ -120,6 +121,15 @@ export async function createDesk({ offline=false, dataDir = offline ? path.join(
   }
   for(const job of [...jobs].reverse())if(!ledger.some(x=>x.job===job.id)&&!job.resumedBy)observe(ledger,job);
   if (jobs.length) {pruneHistory();persist();}
+  let quotaGeneration=0;
+  function refreshGeminiQuota(job) {
+    if(closed || detect!==detectClients || !job.stages.some(s=>s.startedAt&&Object.hasOwn(geminiModels,s.provider)))return;
+    const generation=++quotaGeneration;
+    detectGemini().then(rows=>{
+      if(closed||generation!==quotaGeneration)return;
+      providers=providers.map(p=>rows.find(row=>row.id===p.id)||p);
+    }).catch(()=>{});
+  }
   const pump = async () => {
     if (active || closed) return;
     const job = jobs.findLast(j => j.status === 'queued');
@@ -130,7 +140,7 @@ export async function createDesk({ offline=false, dataDir = offline ? path.join(
     pending.delete(job.id);
     const execute=job.kind==='skill'?executeSkill:executeJob;
     try { await execute(job,material,{runClient:run,root:stageRoot,dataDir,history:jobs,signal:controller.signal,changed:persist,deepseekCurrency,ledger}); }
-    finally { active = null; observe(ledger,job); pruneHistory(); persist(); if (!closed) setImmediate(pump); }
+    finally { active = null; refreshGeminiQuota(job); observe(ledger,job); pruneHistory(); persist(); if (!closed) setImmediate(pump); }
   };
   function cancel(job) {
     if (active?.job.id === job.id) {active.controller.abort(); return;}
@@ -219,7 +229,7 @@ export async function createDesk({ offline=false, dataDir = offline ? path.join(
         if (storageError) throw problem(500,storageError);
         return json(200,{ok:true,billingSettings:{deepseekCurrency}});
       }
-      if (uri === '/api/refresh') {providers=await detect(); return json(200,{ok:true,providers});}
+      if (uri === '/api/refresh') {quotaGeneration++;providers=await detect(); return json(200,{ok:true,providers});}
       if (uri === '/api/plan' && (!body.method || body.method==='local')) {
         try {
           const plan=quickPlan(body,providers,ledger);

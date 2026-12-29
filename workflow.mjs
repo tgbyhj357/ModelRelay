@@ -1,13 +1,14 @@
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import { assertStepPlanAvailable, excludedClients, hasLocalPdfPath, listCandidates, parseSuggestedPlan, planInstructions, quickPlan, readTask, validateSteps } from './routing.mjs';
+import {geminiModels} from './gemini-client.mjs';
+import { assertRouteAssignments, assertStepPlanAvailable, excludedClients, hasLocalPdfPath, listCandidates, parseSuggestedPlan, planInstructions, quickPlan, readTask, validateSteps } from './routing.mjs';
 import { localActions, runLocalAction } from './local-actions.mjs';
 import { updateMeter } from './billing.mjs';
 import {guided} from './delivery.mjs';
 import {defaultGuidance,guidanceAllowed} from './routing.mjs';
 
-const ids = new Set(['deepseek', 'minimax', 'codex', 'claude', 'kimi-account', 'kimi-api', 'stepfun']);
+const ids = new Set(['deepseek', 'minimax', 'codex', 'claude', 'kimi-account', 'kimi-api', 'stepfun', ...Object.keys(geminiModels)]);
 const maxOutput = 120_000;
 
 function materialTag(id, material) {
@@ -54,6 +55,8 @@ export function makeJob(body, providers) {
     if (!client?.available) throw Error((client?.name ?? id) + ' 尚未就绪。' + (client?.hint ?? ''));
     stages.push({role, provider:id, model:id==='stepfun' ? 'step-5' : models[id] || '', status:'pending', output:'', error:''});
   }
+  assertRouteAssignments(prompt,stages);
+  for(const s of stages)if(Object.hasOwn(geminiModels,s.provider))s.model=geminiModels[s.provider].model;
   if (body.nativeLead !== undefined && typeof body.nativeLead !== 'boolean') throw Error('主办模式无效。');
   const id=randomUUID();
   return {id, materialTag:materialTag(id,material), createdAt:new Date().toISOString(), status:'queued', prompt, kind:body.plan ? 'routed' : 'task',
@@ -168,8 +171,9 @@ export async function executeJob(job, material, {runClient, root, signal, change
     let cwd;
     try {
       cwd = await mkdtemp(path.join(root, 'stage-'));
-      if (source) await writeFile(path.join(cwd,'reference.txt'), source, 'utf8');
-      const request = [boundary, instruction, '本次授权的参考文件：' + (source ? '当前目录 reference.txt（用户选定文本，无印刷页码；保留材料中的页码或定位符）。' : '无，仅使用本消息。'), '任务数据（JSON）', JSON.stringify(payload)].join('\n\n');
+      const gemini=Object.hasOwn(geminiModels,stage.provider);
+      if (source && !gemini) await writeFile(path.join(cwd,'reference.txt'), source, 'utf8');
+      const request = [boundary, instruction, gemini?'仅依据消息中提供的内容处理任务。禁止调用工具或读取外部文件。':'本次授权的参考文件：' + (source ? '当前目录 reference.txt（用户选定文本，无印刷页码；保留材料中的页码或定位符）。' : '无，仅使用本消息。'), '任务数据（JSON）', JSON.stringify(payload)].join('\n\n');
       const nativeLead = job.nativeLead && (stage.role === 'lead' || stage.role === 'revision');
       const onUsage = snapshot => {
         if (!snapshot) return;

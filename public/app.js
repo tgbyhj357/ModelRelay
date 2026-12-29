@@ -5,6 +5,8 @@ const token = document.querySelector('meta[name="desk-token"]').content;
 let windowsDesktop=false;
 
 let attachments=[],readingFiles=false,boardPreference=null;
+const geminiProviders = ['gemini-neon', 'gemini-carbon'];
+const visionProviders = ['kimi-api', 'minimax', ...geminiProviders];
 const modelProviders = ['minimax', 'codex', 'claude'];
 const pdfPathPattern = /(?:\b[a-z]:[\\/]|\\\\|(?:^|[\s"'])\/(?!\/))[^\r\n"<>]*?\.pdf\b/im;
 const tokenFields = [['inputTokens','输入'],['outputTokens','输出'],['cachedInputTokens','缓存读取'],['cacheWriteTokens','缓存写入']];
@@ -362,13 +364,15 @@ function updateSubmit() {
   const lead = byId('lead').value;
   const mode = byId('native-lead');
   mode.disabled = !['minimax', 'claude'].includes(lead);
-  mode.closest('label').hidden = ['kimi-account','kimi-api','stepfun'].includes(lead);
+  mode.closest('label').hidden = ['kimi-account','kimi-api','stepfun', ...geminiProviders].includes(lead);
   const hints = {
     minimax: mode.checked ? 'MiniMax Code 使用原厂多步工具，依照其本机权限运行。初读与顾问使用受限模式。' : '主办仅处理文本，初读与顾问权限受限。',
     claude: mode.checked ? 'Claude Code 主办可读取本次任务目录。初读与顾问使用受限模式。' : '主办仅处理文本，初读与顾问权限受限。',
     codex: 'Codex CLI 主办使用只读模式。初读与顾问使用受限模式。',
     deepseek: 'DeepSeek Harness 主办使用只读模式。初读与顾问使用受限模式。',
     stepfun: '阶跃正式模型 step-5 使用 max 推理档，仅接收本次提交的文本。',
+    'gemini-neon': 'Gemini Neon · 账号订阅 · xhigh 推理。仅处理提交的文本。',
+    'gemini-carbon': 'Gemini Carbon · 账号订阅 · high 推理。仅处理提交的文本。',
     'kimi-account': 'Kimi 账号主办仅处理本次传入的文本，使用账号资料目录中的模型。',
     'kimi-api': 'Kimi API 主办仅处理本次传入的文本，使用 API 资料目录中的模型。',
   };
@@ -465,9 +469,16 @@ function renderJobCost(stages) {
 }
 
 function renderBilling(billing) {
-  const stamp = JSON.stringify([billing, providers.map(p => p.name)]);
+  const quota = providers.find(p => geminiProviders.includes(p.id) && p.quota)?.quota;
+  const stamp = JSON.stringify([billing, providers.map(p => p.name), quota]);
   if (stamp === billingStamp) return;
   billingStamp = stamp;
+  const remaining = [['5 小时', quota?.fiveHour], ['周额度', quota?.weekly]]
+    .filter(([,n]) => Number.isInteger(n) && n >= 0 && n <= 100)
+    .map(([label,n]) => label + '剩余 ' + n + '%');
+  showMessage('gemini-quota', remaining.length
+    ? 'Gemini Neon 与 Carbon 共享订阅额度 · ' + remaining.join(' · ') + '。点击客户端列表的「重新检测」更新。'
+    : '');
   byId('billing-period').textContent = billing?.periodLabel || '';
   showMessage('billing-local', billing?.localCompleted > 0 ? '本机工具已完成 ' + billing.localCompleted + ' 项任务，模型 API 费用为 0。' : '');
   byId('billing-scope').textContent = typeof billing?.scope === 'string' ? billing.scope : '统计范围为本工作台记录的任务。';
@@ -652,7 +663,7 @@ function renderDetail() {
   const lead = job.stages?.find(stage => stage.role === 'lead')?.provider;
   let mode = job.kind === 'local' ? '本机执行' : '';
   if (lead === 'deepseek' || lead === 'codex') mode = '主办只读模式';
-  if (lead === 'kimi-account' || lead === 'kimi-api') mode = '主办纯文本模式';
+  if (lead === 'kimi-account' || lead === 'kimi-api' || geminiProviders.includes(lead)) mode = '主办纯文本模式';
   if (typeof job.nativeLead === 'boolean' && ['minimax', 'claude'].includes(lead)) {
     mode = job.nativeLead ? (lead === 'minimax' ? '主办使用原厂多步工具' : '主办可读取任务目录') : '主办纯文本模式';
   }
@@ -806,6 +817,32 @@ function boardLabel(name){
   const number=name.match(/(?:board|展板|图板)[\s_-]*([0-9]{1,3})(?![0-9])/i)?.[1];
   return number?'Board '+number:'';
 }
+// Parse complete model names first so excluding Carbon does not exclude both Gemini models.
+function imageAssignments(prompt) {
+  const excluded=new Set(), requested=new Set();
+  const names=/(?<![a-z0-9])(?:gemini(?:[\s-]*4)?(?:[\s-]*(?:neon|carbon))?|neon|carbon|kit?mi|minimax(?:\s*m4)?|m4|deepseek|(?:chat)?gpt|claude|step\s*5|codex)(?![a-z0-9])/gi;
+  const refusal=/(?:不要|不用|不需要|不必|无需|禁止|别|不|排除|跳过|禁用)(?:\s*(?:再|请|让|邀请|交给|发给|调用|使用|安排|用|由|给|选|选择|发到|发送给))*\s*$/;
+  let previousEnd=-1,previousRefused=false;
+  for(const match of prompt.matchAll(names)){
+    const name=match[0].toLowerCase().replace(/[\s-]/g,'');
+    if(/^(?:carbon|neon)$/.test(name)&&/^[ -]+[a-z]/i.test(prompt.slice(match.index+match[0].length)))continue;
+    const id=name.endsWith('carbon')?'gemini-carbon':name.startsWith('gemini')||name==='neon'?'gemini-neon':
+      /^kit?mi$/.test(name)?'kimi-api':/^(?:minimax|m4)/.test(name)?'minimax':/^(?:chatgpt|gpt|codex)$/.test(name)?'codex':name;
+    const before=prompt.slice(0,match.index).replace(/(?:google|谷歌)\s*$/i,''),after=prompt.slice(match.index+match[0].length);
+    const list=previousEnd>=0 && /^\s*(?:、|和|或|以及|与|跟|\/)\s*$/.test(prompt.slice(previousEnd,match.index));
+    previousRefused=refusal.test(before)||list&&previousRefused||/^\s*(?:不要用|不用|禁用|除外)\s*(?:$|[，,。；;])/i.test(after);
+    previousEnd=match.index+match[0].length;
+    if(previousRefused){
+      excluded.add(id);
+      if(/^gemini4?$/.test(name))excluded.add('gemini-carbon');
+    }else if(list&&requested.size||/(?:让|用|交给|交由|给|由|请|指定|选择|选|换成|改成|切到|使用|调用|\buse)\s*[:：]?\s*$/i.test(before)||
+             /^\s*(?:来|负责|帮忙|帮我|请|做|进行|作为|主办|处理|分析|看图|看看|回答|对比|审阅|联审|检查|评价|描述|比较|拆分|分层|审查|总结|点评|识别|审图)/.test(after)||
+             !before.trim() && (geminiProviders.includes(id) && /^(?:\s*$|\s*[,，:：、。])/.test(after))){
+      requested.add(id);
+    }else previousEnd=-1;
+  }
+  return {excluded,requested};
+}
 function specialMode(){
   const photos=attachments.filter(a=>a.png),photo=photos[0],prompt=byId('prompt').value.trim();
   if(photo){
@@ -813,34 +850,34 @@ function specialMode(){
     const multi=photos.length>1;
     const boards=multi&&(boardPreference??(!/(?:不|无需|别)(?:要|用)?(?:审查|评审|看|检查|分析)?(?:排版|版式|联审)/.test(prompt)&&
       (/排版|版式|展板|图板|海报|布局|联审|board\s*\d|layout/i.test(prompt)||photos.every(a=>boardLabel(a.name)))));
+    const {excluded,requested}=imageAssignments(prompt);
     const wantsRig=/(?:拆分|拆成|分层|拆图|切片|拆层|切图|做成.{0,8}可动|制作.{0,10}live\s*2d|做(?:成|一个)?.{0,6}live\s*2d|导出.{0,5}psd|^live\s*2d$)/i.test(prompt)
-      &&!/(?:不用|无需|不要|不做|别|禁止).{0,10}(?:分层|拆|切|可动|live\s*2d)|(?:是否|适合|能否|可不可以|能不能|吗[？?。]?$|如何|怎么|教程|是什么|建议|评价|解释|只(?:看|分析|描述)|分析.{0,6}分层|分层.{0,6}(?:方案|思路|可行性))/i.test(prompt);
+      &&!/(?:不用|无需|不要|不做|别|禁止)(?!\s*(?:用|让|给|使用|交给|调用)?\s*(?:kimi|kitmi|gpt|codex|minimax|m4|gemini|neon|carbon)).{0,10}(?:分层|拆|切|可动|live\s*2d)|(?:是否|适合|能否|可不可以|能不能|吗[？?。]?$|如何|怎么|教程|是什么|建议|评价|解释|只(?:看|分析|描述)|分析.{0,6}分层|分层.{0,6}(?:方案|思路|可行性))/i.test(prompt);
     const rig=mode==='live2d'||(mode==='auto'&&wantsRig&&(!multi||/live\s*2d/i.test(prompt)));
     const denied=/(?:仅本机|仅本地|不要上传|不发给任何|禁止联网|不调用模型)/.test(prompt);
-    const refuses=name=>new RegExp('(?:不要|不用|不需要|不必|无需|禁止|别|不)(?:再|请|让|邀请|交给|发给|调用|使用|安排|用|由|给|\\s)*'+name,'i').test(prompt);
-    const named=prompt.match(/(?:让|用|交给|交由|给|由|请|指定)\s*(kimi|kitmi|minimax|m4|deepseek|gpt|claude|step\s*5|codex)/i)?.[1]||
-      prompt.match(/(kimi|kitmi|minimax|m4|deepseek|gpt|claude|step\s*5|codex)\s*(?:来看|来分析|分析|看图|回答|主办|处理)/i)?.[1];
-    const isKimi=/^(?:ki[t]?mi)$/i.test(named),isMini=/^(?:minimax|m4)$/i.test(named);
-    const banned=id=>id==='kimi-api'?refuses('(?:ki[t]?mi)'):refuses('(?:minimax|m4)');
-    const pinned=named&&!refuses(named);
-    const auto=[boards?learning?.boards:learning?.vision,'kimi-api','minimax'].find(id=>id&&!banned(id)&&providers.some(p=>p.id===id&&p.available));
-    const lead=['kimi-api','minimax'].includes(mode)?mode:pinned&&isKimi?'kimi-api':pinned&&isMini?'minimax':auto;
+    const [pinned]=requested;
+    const learned=boards?learning?.boards:learning?.vision;
+    const auto=[learned,...visionProviders].find(id=>visionProviders.includes(id)&&!excluded.has(id)&&providers.some(p=>p.id===id&&p.available));
+    const lead=visionProviders.includes(mode)?mode:pinned||auto;
     let error='';
     if(denied)error='图片处理需要发送给模型，与任务中的本机限制冲突。';
     else if(pdfPathPattern.test(joinedMaterial())||pdfPathPattern.test(prompt))error='本机 PDF 路径不会发给模型，请直接添加 PDF 文件。';
     else if(rig){
       if(multi||joinedMaterial())error='分层只接收一张原画和任务说明，请移除其他材料或切换到图片问答。';
       else if(!photo.rigReady)error='分层需要有人物和透明背景的原画，宽高均至少 300 像素。也可改为图片问答。';
-      else if(banned('kimi-api')||refuses('(?:gpt|codex)')||/不要复核|不用顾问|只用一个模型/.test(prompt)||pinned&&isMini)error='分层需要 Kimi 和 GPT，当前要求不兼容。';
+      else if(excluded.has('kimi-api')||excluded.has('codex')||/不要复核|不用顾问|只用一个模型/.test(prompt)||[...requested].some(id=>!['kimi-api','codex'].includes(id)))error='分层需要 Kimi 和 GPT，当前要求不兼容。';
       else if(!['kimi-api','codex'].every(id=>providers.some(p=>p.id===id&&p.available)))error='分层需要连接 Kimi 开放平台和 GPT。';
-    }else if(pinned&&!isKimi&&!isMini&&mode==='auto')error='当前图片问答支持 Kimi 和 MiniMax，请明确选择可用主办。';
-    else if(!lead||banned(lead)||!providers.some(p=>p.id===lead&&p.available))error='请选择任务允许、且已连接的看图模型。';
+    }else if(requested.size>1)error='图片问答一次只能交给一个模型，请指定一位主办。';
+    else if(pinned&&!visionProviders.includes(pinned))error='当前图片问答支持 Kimi、MiniMax、Gemini Neon 和 Gemini Carbon。';
+    else if(pinned&&lead!==pinned)error='下拉选择与任务点名的模型不一致，请统一后提交。';
+    else if(excluded.has(lead))error='所选看图模型被任务明确排除，请调整选择。';
+    else if(!lead||!providers.some(p=>p.id===lead&&p.available))error='请选择任务允许、且已连接的看图模型。';
     else if(joinedMaterial().length>16000)error='带图任务的参考材料最多 16,000 字符，请缩短材料。';
     return {type:rig?'live2d':'vision',photo,photos,boards,lead,error};
   }
   const mode=byId('pdf-mode').value;
   if(pdfOnly()&&(mode==='local'||mode==='auto'&&/页数|几页|多少页|图幅|页面尺寸|纸张尺寸|纸张大小|页面大小|是否为?\s*A[0-9]|印前参数/i.test(prompt)
-    &&!/总结|分析|整理|概括|提取|摘要|内容|翻译|撰写|改写|排版|正文|交给|让\s*(?:kimi|minimax|deepseek)/i.test(prompt)))return {type:'pdf'};
+    &&!/总结|分析|整理|概括|提取|摘要|内容|翻译|撰写|改写|排版|正文|交给|让\s*(?:kimi|minimax|deepseek|gemini|neon|carbon)/i.test(prompt)))return {type:'pdf'};
   return null;
 }
 function fileProblem(special=specialMode()){

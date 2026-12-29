@@ -1,3 +1,4 @@
+import {detectGemini,geminiModels,runGemini} from './gemini-client.mjs';
 import { execFile, spawn } from 'node:child_process';
 import { constants } from 'node:fs';
 import { access, mkdtemp, open, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
@@ -164,7 +165,8 @@ function parseClaude(stdout) {
 }
 
 export async function detectClients() {
-  return Promise.all(Object.entries(clients).map(async ([id, { name, hint }]) => {
+  const gemini=detectGemini();
+  const existing=await Promise.all(Object.entries(clients).map(async ([id, { name, hint }]) => {
     try {
       let state;
       if (id === 'stepfun') {
@@ -186,6 +188,7 @@ export async function detectClients() {
       return { id, name, available: false, detail: '无法定位客户端或其启动组件。', hint };
     }
   }));
+  return [...existing,...await gemini];
 }
 
 function terminateTree(child) {
@@ -308,7 +311,7 @@ async function readLastMessage(file) {
 }
 
 export async function runClient(id, { prompt, cwd, signal, nativeLead = false, model = '', onUsage, onReasoningEffort, images=[] }) {
-  if (!Object.hasOwn(clients, id)) throw new Error('未知客户端。');
+  if (!Object.hasOwn(clients, id) && !Object.hasOwn(geminiModels,id)) throw new Error('未知客户端。');
   if (typeof model !== 'string' || (model && !modelIdPattern.test(model))) throw new Error('模型 ID 格式无效。');
   if (id === 'deepseek' && model) throw new Error('DeepSeek Harness 使用本机配置的模型。');
   if (isKimi(id) && model) throw new Error('Kimi 使用对应资料目录已配置的模型。');
@@ -317,6 +320,7 @@ export async function runClient(id, { prompt, cwd, signal, nativeLead = false, m
   if (!cwd || !path.isAbsolute(cwd)) throw new Error('需要任务专用工作目录。');
   const workdir = await realpath(cwd);
   if (!(await stat(workdir)).isDirectory()) throw new Error('任务工作目录不存在。');
+  if (Object.hasOwn(geminiModels,id)) return runGemini(id,{prompt,cwd:workdir,signal,model,images,onReasoningEffort});
   if (id === 'stepfun') {
     if (model && model !== 'step-5') throw Error('此入口固定使用阶跃正式模型 step-5。');
     const { runStep } = await import('./step-client.mjs');
